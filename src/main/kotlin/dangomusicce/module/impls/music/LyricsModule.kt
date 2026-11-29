@@ -3,6 +3,7 @@ package dangomusicce.module.impls.music
 import dangomusicce.DangoClient
 import dangomusicce.DangoLogger
 import dangomusicce.DangoMusic
+import dangomusicce.client.RenderCameraPose
 import dangomusicce.event.EventHandler
 import dangomusicce.events.HudRenderEvent
 import dangomusicce.events.WorldRenderEndEvent
@@ -12,7 +13,19 @@ import dangomusicce.lyrics.LyricLine
 import dangomusicce.lyrics.LyricSplit
 import dangomusicce.lyrics.Lyrics
 import dangomusicce.lyrics.LyricsProvider
+import dangomusicce.lyrics.SurfaceFrame
 import dangomusicce.lyrics.TextFlash
+import dangomusicce.lyrics.WallCellQuery
+import dangomusicce.lyrics.WallInt3
+import dangomusicce.lyrics.WallLineMeasure
+import dangomusicce.lyrics.WallLyricPlacer
+import dangomusicce.lyrics.WallLyricTrail
+import dangomusicce.lyrics.WallPlacement
+import dangomusicce.lyrics.WallProbe
+import dangomusicce.lyrics.WallSurfaceFold
+import dangomusicce.lyrics.WallTextContent
+import dangomusicce.lyrics.WallVec3
+import dangomusicce.lyrics.frameFor
 import dangomusicce.module.Category
 import dangomusicce.module.Module
 import dangomusicce.module.ModuleMeta
@@ -34,6 +47,8 @@ import dangomusicce.multiplayer.SharedLyricLine
 import dangomusicce.multiplayer.shareableLyrics
 import dangomusicce.network.NearbyClient
 
+import net.minecraft.client.Minecraft
+import org.lwjgl.util.vector.Matrix4f
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -58,6 +73,7 @@ private const val BLOCK_MARGIN = 0.4
 /** 拉近的下限：设定距离的这个比例。小房间里允许贴墙，不为了避让把歌词缩得太小 */
 private const val MIN_REACH = 0.35
 private const val LYRIC_ROW_HEIGHT = 11f
+private const val WALL_GLYPH_CENTER_Y = 4f
 private const val ANNOTATION_GAP = 2.5f
 
 /** Stay on screen 弹簧的快慢（越大跟得越紧；12 大约 0.3 秒回到位） */
@@ -132,14 +148,40 @@ class LyricsModule : Module() {
     @ModuleValue("3D lyrics", "Show lyrics floating in the world")
     internal val worldMode = BooleanValue(true)
 
-    @ModuleValue("Lyric style", "Where lyrics appear: floating in the world, cockpit-style on the screen edge, both, or nowhere")
-    internal val lyricStyle = IntValue(STYLE_WORLD, STYLE_OFF, STYLE_OFF)
+    @ModuleValue("Lyric style", "Where lyrics appear: floating in the world, on the screen edge, both, on nearby walls, or nowhere")
+    internal val lyricStyle = IntValue(STYLE_WORLD, STYLE_WALL, STYLE_OFF)
+
+    internal fun wallVisible(): Boolean = lyricStyle.value == STYLE_WALL
+
+    @ModuleValue("Wall lyric size", "Scale multiplier for wall-projected lyrics")
+    internal val wallScale = FloatValue(0.5f, 2f, 1f, 2)
+
+    @ModuleValue("Wall lyric trail", "How many current and recent lines stay on nearby walls")
+    internal val wallLines = IntValue(1, 12, 4)
+
+    @ModuleValue("Wall search distance", "Maximum distance in blocks to look for solid walls")
+    internal val wallMaxDistance = IntValue(8, 128, 36)
+
+    @ModuleValue("Wall lyric look", "Painted graffiti style or holographic projection style")
+    internal val wallLook = IntValue(0, 1, 0)
+
+    @ModuleValue("When no wall is available", "Float automatically or hide until a wall is available")
+    internal val wallFallback = IntValue(0, 1, 0)
+
+    @ModuleValue("Wall lyric font", "Pixel font, smooth font, or a .ttf / .otf font from config/dangomusicce/fonts for wall lyrics")
+    internal val wallFont = TextValue("")
+
+    @ModuleValue("Wall smooth font", "")
+    internal val wallSmoothFont = BooleanValue(true)
+
+    internal fun activeSmoothFont(): Boolean = if (wallVisible()) wallSmoothFont.get() else smoothFont.get()
+    internal fun activeLyricFont(): String = if (wallVisible()) wallFont.value else lyricFont.value
 
     /**
      * F1 隐藏游戏界面时还显示歌词：3D 歌词（连同附近共享的投影）和驾驶舱歌词共用这一个开关。
      * 以前驾驶舱另有一个默认关着的开关，按 F1 驾驶舱歌词会消失；字段名保留旧的，存档里的值照常读出来
      */
-    @ModuleValue("Show lyrics when HUD is hidden", "Keep 3D and cockpit lyrics visible when F1 hides the game HUD")
+    @ModuleValue("Show lyrics when HUD is hidden", "Keep world, wall, and cockpit lyrics visible when F1 hides the game HUD")
     private val worldWhileHudHidden = BooleanValue(true)
 
     internal fun allowsWorldLyrics(hudHidden: Boolean): Boolean = !hudHidden || worldWhileHudHidden.get()
@@ -239,7 +281,7 @@ class LyricsModule : Module() {
     private val side = SideLyrics()
     /** 快捷键关掉歌词前用的样式（再按一次恢复成它；存盘，重开游戏后也能恢复；设置页里不显示） */
     @ModuleValue("Style before hiding", "")
-    internal val styleBeforeOff = IntValue(STYLE_WORLD, STYLE_BOTH, STYLE_WORLD)
+    internal val styleBeforeOff = IntValue(STYLE_WORLD, STYLE_WALL, STYLE_WORLD)
     private var migrated = false
 
     /** 3D 世界歌词这一帧要不要画 */
@@ -269,7 +311,7 @@ class LyricsModule : Module() {
             styleBeforeOff.setValue(lyricStyle.value)
             lyricStyle.setValue(STYLE_OFF)
         } else {
-            lyricStyle.setValue(styleBeforeOff.value)
+            lyricStyle.setValue(styleBeforeOff.value.takeUnless { it == STYLE_OFF } ?: STYLE_WORLD)
         }
     }
 
@@ -294,7 +336,8 @@ class LyricsModule : Module() {
     @ModuleValue("Multi-line scale", "Lyrics size when showing 2–4 lines at once")
     private val multiLineScale = FloatValue(0.4f, 3f, 0.8f, 1)
 
-    private fun activeScale(): Float = if (lyricLines() > 1) multiLineScale.value else scale.value
+    private fun activeScale(): Float =
+        if (wallVisible()) wallScale.value else if (lyricLines() > 1) multiLineScale.value else scale.value
 
     @ModuleValue("Distance", "How far away 3D lyrics appear (blocks)")
     private val distance = FloatValue(3f, 40f, 10f, 1)
@@ -483,6 +526,20 @@ class LyricsModule : Module() {
     private var lastLyricPos = -1L
     /** [lastIndex] 是按哪种拆句算的：拆句开关变了，下标就对不上了，要重新找 */
     private var indexedSplit = LyricSplit.enabled
+
+    private val wallTrail = WallLyricTrail()
+    private val wallFrameMatrix = Matrix4f()
+    private data class WallLineKey(val index: Int, val section: String?)
+    private class WallLine(val lyric: LyricLine, val endMs: Long, val instrumental: Boolean, var songMs: Long)
+    private val wallPlacementLines = mutableMapOf<Long, WallLine>()
+    private var lastWallSeekGen = MusicPlayer.seekGeneration
+    private var lastWallSongPos: Long? = null
+    private var lastWallLineKey: WallLineKey? = null
+    private var lastWallWorldToken: Any? = null
+    private var wallSearchThrottleNanos = 0L
+    private var wallFallbackFloating: Floating? = null
+    private val wallFallbackFading = mutableListOf<Floating>()
+    private var wallFallbackLineKey: WallLineKey? = null
 
     private val random = Random()
 
@@ -1014,6 +1071,9 @@ class LyricsModule : Module() {
     }
 
     override fun onDisable() {
+        clearWallTrail()
+        lastWallWorldToken = null
+        wallTrail.syncWorld(null)
         cover.clear()
         current = null
         currentKey = null
@@ -1097,6 +1157,7 @@ class LyricsModule : Module() {
 
     /** World position of the host's currently rendered lyric line, if any. */
     internal fun shareAnchor(): LyricsAnchor? {
+        if (wallVisible()) return null
         val f = active ?: return null
         sharedPose?.let { return it }
         return LyricsAnchor(
@@ -1158,6 +1219,7 @@ class LyricsModule : Module() {
         requestLyrics(s.track)
         val p = playbackPositionMs().toDouble()
         if (s.key != currentKey) {
+            clearWallTrail()
             currentKey = s.key
             songPos = p
             active?.let { startFade(it) }
@@ -1203,7 +1265,7 @@ class LyricsModule : Module() {
         rainbowPhase = ((System.nanoTime() / 1_000_000_000.0 * rainbowSpeed.value) % 1.0).toFloat()
         // 歌词字体：选了就换（同一个文件不会重复加载）
         // 歌词字体：每帧对一下版本标记，字体文件被替换了就重新加载（热重载）
-        val (lf, lk) = if (smoothFont.get()) LyricFonts.load(lyricFont.value) else (null to null)
+        val (lf, lk) = if (activeSmoothFont()) LyricFonts.load(activeLyricFont()) else (null to null)
         DangoClient.gfx.text.font(CjkStyle.LYRIC, lf, lk)
         updateClock()
         val s = current
@@ -1215,6 +1277,7 @@ class LyricsModule : Module() {
         // 开关可能已经被歌词页先同步过了，所以这里和上次算下标时用的拆句比，而不是和开关比
         syncSplit()
         if (indexedSplit != LyricSplit.enabled) {
+            clearWallTrail()
             indexedSplit = LyricSplit.enabled
             lastIndex = -1
             lastLyricIndex = -1
@@ -1223,6 +1286,22 @@ class LyricsModule : Module() {
         val lyrics = currentKey?.let { lyricsFor(it) }
         val paused = s != null && !s.playing
         val frameNanos = System.nanoTime()
+        if (wallVisible()) {
+            sharedPose = null
+            active = null
+            upcoming.clear()
+            fading.clear()
+            clearStanzaBlocks()
+            flash.reset()
+            lastIndex = -1
+            lastLyricIndex = -1
+            lastLyricPos = -1L
+            wasPaused = false
+            val floor = e.playerEyeY?.minus(GROUND_MARGIN)?.takeIf { aboveGround.get() }
+            renderWallLyrics(lyrics, frameNanos, floor)
+            return
+        }
+        clearWallTrail()
         var previewing = false
         val useStanza = stanzaMode()
         if (!useStanza && (activeBlock != null || upcomingBlock != null || fadingBlocks.isNotEmpty())) {
@@ -1450,6 +1529,516 @@ class LyricsModule : Module() {
         }
     }
 
+    private fun clearWallTrail() {
+        wallTrail.clear()
+        wallPlacementLines.clear()
+        lastWallSongPos = null
+        lastWallLineKey = null
+        wallSearchThrottleNanos = 0L
+        wallFallbackFloating = null
+        wallFallbackFading.clear()
+        wallFallbackLineKey = null
+        lastCamX = Double.NaN
+    }
+
+    private fun spawnWallSkyFallback(
+        line: LyricLine, endMs: Long, instrumental: Boolean, view: ViewAngles, eye: WallVec3,
+    ): Floating {
+        val startMs = line.timeMs
+        val animationEnd = if (endMs == Long.MAX_VALUE) {
+            val boundary = playbackDurationMs().takeIf { it > startMs } ?: Long.MAX_VALUE
+            line.ktvEndMs(boundary).takeUnless { it == Long.MAX_VALUE } ?: (startMs + 3500L)
+        } else endMs
+        val ct = charTimes(line, animationEnd)
+        val lines = wrap(line.text, 200)
+        val chars = lines.sumOf { it.length }
+        val lineDur = (animationEnd - startMs).coerceAtLeast(400L)
+        val reveal = min((chars * 55L).coerceAtLeast(250L), (lineDur * 0.6).toLong())
+        val phonetic = line.romanization?.takeIf { it.isNotBlank() }?.let { wrap(it, TRANSLATION_WRAP) }.orEmpty()
+        val tr = line.translation?.takeIf { it.isNotBlank() }?.let { wrap(it, TRANSLATION_WRAP) }.orEmpty()
+        val yaw = view.yaw + (random.nextFloat() * 2f - 1f) * 8f
+        val pitch = min(view.pitch - 11f, -6f).coerceIn(-45f, 12f)
+        val d = distance.value.toDouble().coerceAtLeast(6.0)
+        val yr = Math.toRadians(yaw.toDouble())
+        val pr = Math.toRadians(pitch.toDouble())
+        return Floating(
+            lines, startMs, reveal,
+            eye.x - sin(yr) * cos(pr) * d,
+            eye.y - sin(pr) * d,
+            eye.z + cos(yr) * cos(pr) * d,
+            yaw, pitch, ct, line, endMs,
+        ).also {
+            it.translation = tr
+            it.phonetic = phonetic
+            it.instrumental = instrumental
+        }
+    }
+
+    private fun startWallFallbackFade(f: Floating, now: Long) {
+        f.fadeAlpha = appearOf(f)
+        f.fadeScale = 1f
+        f.fadeLift = 0f
+        f.fadeGhost = 0f
+        f.fadeNanos = FADE_NANOS
+        f.fadeSongMs = songPos.toLong()
+        f.fadeStartNanos = now
+        wallFallbackFading += f
+    }
+
+    private fun renderWallLyrics(lyrics: Lyrics?, now: Long, floor: Double?) {
+        val platform = DangoClient.platform
+        val playback = PlaybackView.snapshot()
+        val token = platform.wallWorldToken
+        wallTrail.syncWorld(token)
+        val seekGen = MusicPlayer.seekGeneration
+        val pos = songPos.toLong()
+        val previousPos = lastWallSongPos
+        val remoteJump = playback.remote && previousPos != null &&
+            (pos < previousPos - SEEK_BACK_MS || pos > previousPos + SEEK_AHEAD_MS)
+        if (token !== lastWallWorldToken || seekGen != lastWallSeekGen || remoteJump) clearWallTrail()
+        lastWallWorldToken = token
+        lastWallSeekGen = seekGen
+        if (token == null || !playback.playing || current?.key != playback.track?.key || lyrics == null) {
+            clearWallTrail()
+            return
+        }
+        lastWallSongPos = pos
+        if (!allowsWorldLyrics(platform.hudHidden)) return
+
+        val player = platform.player ?: return
+        val gfx = DangoClient.gfx
+        val world = gfx.world
+        val view = world.cameraAngles().takeIf { it.yaw.isFinite() && it.pitch.isFinite() }
+            ?: ViewAngles(player.yaw, player.pitch)
+        val yaw = Math.toRadians(view.yaw.toDouble())
+        val pitch = Math.toRadians(view.pitch.toDouble())
+        val direction = WallVec3(-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+        val eye = if (world.cameraX.isFinite() && world.cameraY.isFinite() && world.cameraZ.isFinite()) {
+            WallVec3(world.cameraX, world.cameraY, world.cameraZ)
+        } else {
+            WallVec3(player.eyeX, player.eyeY, player.eyeZ)
+        }
+
+        val ktv = ktvMode.get()
+        val index = worldIndexAt(lyrics, pos, ktv)
+        val section = if (index < 0 && ktv && ktvInstrumental.get()) {
+            lyrics.instrumentalAt(pos.coerceAtLeast(0L), playback.durationMs)?.displayLabel()
+        } else null
+        val lyric = lyrics.lines.getOrNull(index) ?: section?.let { LyricLine(pos, it) }
+        val endMs = lyrics.lines.getOrNull(index + 1)?.timeMs ?: playback.durationMs.takeIf {
+            lyric != null && it > lyric.timeMs
+        } ?: Long.MAX_VALUE
+        val key = WallLineKey(index, section)
+        val newLine = key != lastWallLineKey
+        if (newLine) {
+            lastWallLineKey = key
+            wallSearchThrottleNanos = 0L
+        }
+        val query = WallCellQuery(platform::wallCell)
+        val budget = wallLines.value
+        wallTrail.tick(query, budget)
+        val shouldSearch = newLine || (lyric != null && wallTrail.active() == null &&
+            (wallSearchThrottleNanos == 0L || now - wallSearchThrottleNanos >= 400_000_000L))
+        if (shouldSearch) {
+            // The trail memoizes attempt keys. Keep retry identity separate from lyric identity.
+            val content = WallTextContent(lyric?.text.orEmpty(),
+                lyric?.romanization?.takeIf { romanization.get() },
+                lyric?.translation?.takeIf { translation.get() })
+            val entity = RenderCameraPose.activeViewEntity(Minecraft.getMinecraft())
+            val velocity = if (entity == null) WallVec3(0.0, 0.0, 0.0)
+                else WallVec3(entity.motionX, entity.motionY, entity.motionZ)
+            // A lyric gap retires the current placement without searching for another wall.
+            val maxDistance = if (lyric == null) 0.0 else wallMaxDistance.value.toDouble()
+            val probe = WallProbe(eye, direction, velocity, platform.fov.toDouble(),
+                platform.windowHeight, maxDistance, wallScale.value)
+            val placement = wallTrail.promoteOrPlace(Any(), content, pos, probe,
+                WallLineMeasure(::strW), query, platform::clearFraction, budget)
+            wallSearchThrottleNanos = now
+            if (placement != null && lyric != null) {
+                wallPlacementLines[placement.placedAtNanos] = WallLine(lyric, endMs, section != null, pos)
+            }
+        }
+        wallTrail.active()?.let { wallPlacementLines[it.placedAtNanos]?.songMs = pos }
+        val visible = wallTrail.allVisible()
+        wallPlacementLines.keys.retainAll(visible.map { it.placedAtNanos }.toSet())
+
+        val hologram = wallLook.value == 1
+        val deepGlow = gfx.glow
+        val dryVisible = visible.filter { !it.submerged }
+        val submergedVisible = visible.filter { it.submerged }
+        val active = wallTrail.active()
+        var depthReady = dryVisible.isEmpty() && submergedVisible.isNotEmpty()
+        var drewWallActive = false
+        if (dryVisible.isNotEmpty()) {
+            gfx.guarded {
+                if (world.beginDepthTested()) {
+                    depthReady = true
+                    for (placement in dryVisible) {
+                        val line = wallPlacementLines[placement.placedAtNanos] ?: continue
+                        drawWallPlacement(placement, line, now, query, hologram, eye)
+                        if (placement === active) drewWallActive = true
+                    }
+                } else if (submergedVisible.isEmpty()) {
+                    wallTrail.clear()
+                    wallPlacementLines.clear()
+                }
+            }
+        }
+        if (submergedVisible.isNotEmpty()) {
+            gfx.guarded {
+                world.begin()
+                for (placement in submergedVisible) {
+                    val line = wallPlacementLines[placement.placedAtNanos] ?: continue
+                    drawWallPlacement(placement, line, now, query, hologram, eye, occludePerGlyph = true)
+                    if (placement === active) drewWallActive = true
+                }
+            }
+        }
+        if (depthReady && hologram && glow.get() && deepGlow.available) {
+            val holoGlow = max(glowStrength.value * nightGlow(), if (glowStrength.value > 0f) 0.22f else 0f)
+            if (holoGlow > 0.01f) {
+                gfx.guarded {
+                    try {
+                        val depthGlow = deepGlow.beginDepthTested()
+                        if (depthGlow || deepGlow.begin()) {
+                            if (depthGlow) {
+                                if (dryVisible.isNotEmpty() && world.beginDepthTested()) {
+                                    for (placement in dryVisible) {
+                                        val line = wallPlacementLines[placement.placedAtNanos] ?: continue
+                                        drawWallPlacement(placement, line, now, query, hologram, eye,
+                                            haloOnly = true, occludePerGlyph = false)
+                                    }
+                                }
+                                if (submergedVisible.isNotEmpty()) {
+                                    world.begin()
+                                    for (placement in submergedVisible) {
+                                        val line = wallPlacementLines[placement.placedAtNanos] ?: continue
+                                        drawWallPlacement(placement, line, now, query, hologram, eye,
+                                            haloOnly = true, occludePerGlyph = true)
+                                    }
+                                }
+                            } else {
+                                world.begin()
+                                for (placement in visible) {
+                                    val line = wallPlacementLines[placement.placedAtNanos] ?: continue
+                                    drawWallPlacement(placement, line, now, query, hologram, eye,
+                                        haloOnly = true, occludePerGlyph = true)
+                                }
+                            }
+                            deepGlow.end(1f, 1f, 1f, holoGlow * 4f, glowRadius.value)
+                        }
+                    } catch (t: Throwable) {
+                        deepGlow.disable(t)
+                    } finally {
+                        world.resync()
+                    }
+                }
+            }
+        }
+
+        if (lyric != null && !drewWallActive && wallFallback.value == 0) {
+            if (wallFallbackLineKey != key || wallFallbackFloating == null) {
+                wallFallbackFloating?.let { startWallFallbackFade(it, now) }
+                wallFallbackFloating = spawnWallSkyFallback(lyric, endMs, section != null, view, eye)
+                wallFallbackLineKey = key
+            }
+        } else {
+            wallFallbackFloating?.let { startWallFallbackFade(it, now) }
+            wallFallbackFloating = null
+            wallFallbackLineKey = null
+        }
+        wallFallbackFading.removeAll { now - it.fadeStartNanos >= it.fadeNanos }
+
+        if (wallFallbackFloating != null || wallFallbackFading.isNotEmpty()) {
+            val validView = view.yaw.isFinite() && view.pitch.isFinite()
+            updateCameraAndScreen(view, validView)
+            fun drawSkyFallbackPass() {
+                world.begin()
+                for (f in wallFallbackFading) {
+                    val e = smoothstep(fadeOf(f, now))
+                    val frozen = if (f.fadeSongMs >= 0L) f.fadeSongMs else pos
+                    drawFloating(f, frozen, now, floor, f.fadeAlpha * (1f - e), -e * 4f, 1f, false)
+                }
+                wallFallbackFloating?.let { f ->
+                    drawFloating(f, pos, now, floor, appearOf(f), 0f, 1f, true)
+                }
+            }
+            gfx.guarded {
+                val glowAmount = glowStrength.value * nightGlow()
+                if (glow.get() && glowAmount > 0.01f && deepGlow.available) {
+                    try {
+                        if (deepGlow.begin()) {
+                            glowPass = true
+                            try {
+                                drawSkyFallbackPass()
+                            } finally {
+                                glowPass = false
+                            }
+                            deepGlow.end(1f, 1f, 1f, glowAmount * 4f, glowRadius.value)
+                        }
+                    } catch (t: Throwable) {
+                        glowPass = false
+                        deepGlow.disable(t)
+                    }
+                    world.resync()
+                }
+                val contrast = autoContrast.get() && gfx.contrast.begin()
+                if (contrast) world.resync()
+                try {
+                    drawSkyFallbackPass()
+                } finally {
+                    if (contrast) {
+                        gfx.contrast.end()
+                        world.resync()
+                    }
+                }
+            }
+        } else {
+            lastCamX = Double.NaN
+        }
+    }
+
+    private fun pushSurfaceFrame(pos: WallVec3, frame: SurfaceFrame, scale: Float) {
+        val world = DangoClient.gfx.world
+        val (normal, u, v) = frame
+        wallFrameMatrix.apply {
+            m00 = u.x * scale
+            m01 = u.y * scale
+            m02 = u.z * scale
+            m03 = 0f
+            m10 = -v.x * scale
+            m11 = -v.y * scale
+            m12 = -v.z * scale
+            m13 = 0f
+            m20 = -normal.x * scale
+            m21 = -normal.y * scale
+            m22 = -normal.z * scale
+            m23 = 0f
+            m30 = (pos.x - world.cameraX).toFloat()
+            m31 = (pos.y - world.cameraY).toFloat()
+            m32 = (pos.z - world.cameraZ).toFloat()
+            m33 = 1f
+        }
+        world.push(wallFrameMatrix)
+    }
+
+    private fun posAt(placement: WallPlacement, surfaceOffset: Double): WallVec3 {
+        val anchor = placement.wallAnchor
+        val face = placement.face
+        return WallVec3(anchor.x + face.nx * surfaceOffset, anchor.y + face.ny * surfaceOffset,
+            anchor.z + face.nz * surfaceOffset)
+    }
+
+    private fun SurfaceFrame.sideways(): SurfaceFrame =
+        SurfaceFrame(normal, WallInt3(-vAxis.x, -vAxis.y, -vAxis.z), uAxis)
+
+    private class WallGlyph(
+        val text: String, val width: Float, val x: Float, val y: Float, val scale: Float,
+        val alpha: Float, val rgb: Int,
+    )
+
+    private fun layoutWallGlyphs(
+        placement: WallPlacement, line: WallLine, sweep: Float, wipe: Float,
+    ): List<WallGlyph> {
+        val topToBottom = placement.vertical
+        fun measureRow(row: String) = row.codePoints().toArray().map { codePoint ->
+            val text = String(Character.toChars(codePoint))
+            text to strW(text)
+        }
+
+        val mainRows = placement.mainRows.map(::measureRow)
+        val annotationRows = listOfNotNull(placement.phoneticRow, placement.translationRow)
+        val annotations = annotationRows.map(::measureRow)
+        val mainHeight = mainRows.size * LYRIC_ROW_HEIGHT
+        val annotationHeight = if (annotations.isEmpty()) 0f
+            else ANNOTATION_GAP + annotations.size * LYRIC_ROW_HEIGHT * TRANSLATION_SCALE
+        val height = mainHeight + annotationHeight
+        val top = -height / 2f
+        val useKtv = ktvMode.get() && !line.instrumental
+        val sung = if (useKtv) line.lyric.sungCharacters(line.songMs, line.endMs) else 0f
+        val glyphs = ArrayList<WallGlyph>()
+        val mainRgb = textRgb
+        val mainWidths = placement.mainRows.map(::strW)
+        val annotationWidths = annotationRows.map(::strW)
+        val width = max(mainWidths.maxOrNull() ?: 0f, (annotationWidths.maxOrNull() ?: 0f) * TRANSLATION_SCALE)
+
+        fun addGlyph(
+            text: String, glyphWidth: Float, x: Float, y: Float, scale: Float,
+            colorCenter: Float, colorWidth: Float, defaultRgb: Int, progress: Float, rowAlpha: Float = 1f,
+        ) {
+            val fraction = when {
+                topToBottom -> (y + WALL_GLYPH_CENTER_Y * scale - top) / height
+                width > 0f -> (x + glyphWidth * scale / 2f + width / 2f) / width
+                else -> 0.5f
+            }
+            val at = fraction.coerceIn(0f, 1f)
+            val sweepAlpha = if (sweep >= 1f) 1f else 0.18f + 0.82f * smoothstep((sweep * 1.2f - at) / 0.2f)
+            val wipeAlpha = if (wipe <= 0f) 1f else smoothstep((at - wipe * 1.14f + 0.14f) / 0.14f)
+            val base = if (useKtv) ktvBaseColor.value else charRgb(colorCenter, colorWidth, defaultRgb)
+            val rgb = if (progress > 0f) mixRgb(base, ktvHighlight(colorCenter, colorWidth), progress) else base
+            val alpha = rowAlpha * sweepAlpha * wipeAlpha
+            glyphs.add(WallGlyph(text, glyphWidth, x, y, scale, alpha, rgb))
+        }
+
+        fun addRow(
+            row: List<Pair<String, Float>>, rowWidth: Float, y: Float, scale: Float, sungChars: Float, startIndex: Int,
+            rgb: Int, rowAlpha: Float = 1f,
+        ): Int {
+            var index = startIndex
+            var x = -rowWidth / 2f
+            for ((text, glyphWidth) in row) {
+                if (text.isNotBlank()) {
+                    val progress = ((sungChars - index) / text.length).coerceIn(0f, 1f)
+                    addGlyph(text, glyphWidth, x * scale, y, scale, x + rowWidth / 2f + glyphWidth / 2f, rowWidth,
+                        rgb, progress, rowAlpha)
+                    index += text.length
+                }
+                x += glyphWidth
+            }
+            return index
+        }
+
+        var index = 0
+        for ((rowIndex, row) in mainRows.withIndex()) {
+            index = addRow(row, mainWidths[rowIndex], top + rowIndex * LYRIC_ROW_HEIGHT, 1f, sung, index, mainRgb)
+        }
+        if (annotations.isNotEmpty()) {
+            val progress = if (useKtv) line.lyric.sungFraction(line.songMs, line.endMs) else 0f
+            for ((rowIndex, row) in annotations.withIndex()) {
+                val y = top + mainHeight + ANNOTATION_GAP + rowIndex * LYRIC_ROW_HEIGHT * TRANSLATION_SCALE
+                val chars = row.sumOf { (text, _) -> if (text.isBlank()) 0 else text.length }
+                addRow(row, annotationWidths[rowIndex], y, TRANSLATION_SCALE, progress * chars, 0,
+                    translationRgb, rowAlpha = 0.85f)
+            }
+        }
+        return glyphs
+    }
+
+    private fun drawWallPlacement(
+        placement: WallPlacement, line: WallLine, now: Long, query: WallCellQuery, hologram: Boolean,
+        eye: WallVec3, haloOnly: Boolean = false, occludePerGlyph: Boolean = false,
+    ) {
+        val gfx = DangoClient.gfx
+        val world = gfx.world
+        val pen = gfx.text
+        val baseAlpha = 1f
+        val matte = 0f
+        val shadowAlpha = if (hologram) 0f else 0.72f
+        val shadowOffset = 0.9f
+        var exitAlpha = 1f
+        var wipe = 0f
+        var holoJitterX = 0f
+        var holoScaleY = 1f
+        placement.exitingAtNanos?.let { exitNanos ->
+            if (hologram) {
+                val exitT = ((now - exitNanos) / 320_000_000f).coerceIn(0f, 1f)
+                if (exitT < 0.55f) {
+                    exitAlpha = if (exitT in 0.14f..0.24f || exitT in 0.36f..0.46f) 0.15f else 1f
+                    holoJitterX = if (((now / 28_000_000L) and 1L) == 0L) 1.1f else -1.1f
+                } else {
+                    val collapse = ((exitT - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                    holoScaleY = (1f - collapse * 0.94f).coerceAtLeast(0.06f)
+                    exitAlpha = 1f - collapse
+                }
+            } else {
+                wipe = ((now - exitNanos) / 380_000_000f).coerceIn(0f, 1f)
+            }
+        }
+        val alpha = baseAlpha * exitAlpha * wallTrail.alpha
+        if (alpha <= 0f || wipe >= 1f) return
+        val sweep = if (hologram) ((now - placement.placedAtNanos) / 260_000_000f).coerceIn(0f, 1f) else 1f
+        val sideways = placement.vertical && placement.verticalSideways
+        val glyphs = layoutWallGlyphs(placement, line, sweep, wipe)
+        val isFlat = WallSurfaceFold.isFlat(placement, query)
+        val baseFrame = frameFor(placement.face, placement.yawDeg)
+        val orientedFrame = if (sideways) baseFrame.sideways() else baseFrame
+        val scale = placement.scale.toDouble()
+        val smooth = activeSmoothFont()
+
+        fun drawLayer(surfaceOffset: Double, layerAlpha: Float, tint: Int = 0, tintAmount: Float = 0f) {
+            fun drawAt(glyph: WallGlyph, x: Float, y: Float, glyphAlpha: Float) {
+                val rgb = if (hologram) mixRgb(glyph.rgb, tint, tintAmount) else wallPaintRgb(glyph.rgb, matte)
+                drawGlyph(glyph.text, x, y, rgb, glyphAlpha, smooth, shadowAlpha > 0f, shadowAlpha, shadowOffset,
+                    precisePixels = true)
+            }
+
+            if (smooth) pen.beginSmooth()
+            try {
+                if (isFlat) {
+                    val basePos = posAt(placement, surfaceOffset)
+                    pushSurfaceFrame(basePos, orientedFrame, placement.scale)
+                    try {
+                        if (holoJitterX != 0f) pen.translate(holoJitterX, 0f)
+                        if (holoScaleY < 1f) pen.scale(1f, holoScaleY)
+                        for (glyph in glyphs) {
+                            val glyphAlpha = glyph.alpha * layerAlpha
+                            if (glyphAlpha <= 0.01f) continue
+                            if (occludePerGlyph) {
+                                val halfW = (glyph.width * glyph.scale / 2f) * scale
+                                val cx = (glyph.x + glyph.width * glyph.scale / 2f + holoJitterX) * scale
+                                val cy = (glyph.y + WALL_GLYPH_CENTER_Y * glyph.scale) * holoScaleY * scale
+                                fun clearAt(uxOffset: Double): Boolean {
+                                    val gx = basePos.x + orientedFrame.uAxis.x * uxOffset - orientedFrame.vAxis.x * cy
+                                    val gy = basePos.y + orientedFrame.uAxis.y * uxOffset - orientedFrame.vAxis.y * cy
+                                    val gz = basePos.z + orientedFrame.uAxis.z * uxOffset - orientedFrame.vAxis.z * cy
+                                    return DangoClient.platform.clearFraction(eye.x, eye.y, eye.z, gx, gy, gz) >= 0.97
+                                }
+                                if (!(clearAt(cx) && clearAt(cx - halfW) && clearAt(cx + halfW))) continue
+                            }
+                            if (glyph.scale == 1f) {
+                                drawAt(glyph, glyph.x, glyph.y, glyphAlpha)
+                            } else {
+                                pen.push()
+                                try {
+                                    pen.translate(glyph.x, glyph.y)
+                                    pen.scale(glyph.scale, glyph.scale)
+                                    drawAt(glyph, 0f, 0f, glyphAlpha)
+                                } finally {
+                                    pen.pop()
+                                }
+                            }
+                        }
+                    } finally {
+                        world.pop()
+                    }
+                } else {
+                    for (glyph in glyphs) {
+                        val glyphAlpha = glyph.alpha * layerAlpha
+                        if (glyphAlpha <= 0.01f) continue
+                        val centerX = (glyph.x + glyph.width * glyph.scale / 2f + holoJitterX) * scale
+                        val centerY = (glyph.y + WALL_GLYPH_CENTER_Y * glyph.scale) * holoScaleY * scale
+                        val du = if (sideways) -centerY else centerX
+                        val dv = if (sideways) -centerX else -centerY
+                        val pose = WallSurfaceFold.resolve(placement, du, dv, surfaceOffset, query)
+                        if (occludePerGlyph &&
+                            DangoClient.platform.clearFraction(eye.x, eye.y, eye.z, pose.pos.x, pose.pos.y, pose.pos.z) < 0.97
+                        ) continue
+                        val frame = if (sideways) pose.frame.sideways() else pose.frame
+                        pushSurfaceFrame(pose.pos, frame, placement.scale * glyph.scale)
+                        try {
+                            if (holoScaleY < 1f) pen.scale(1f, holoScaleY)
+                            drawAt(glyph, -glyph.width / 2f, -WALL_GLYPH_CENTER_Y, glyphAlpha)
+                        } finally {
+                            world.pop()
+                        }
+                    }
+                }
+            } finally {
+                if (smooth) pen.endSmooth()
+            }
+        }
+
+        if (hologram) {
+            if (!haloOnly) drawLayer(0.03, alpha * 0.28f, 0x66EEFF, 0.30f)
+            val shimmer = (0.94f + 0.06f * sin(now / 120_000_000.0).toFloat()).coerceIn(0f, 1f)
+            drawLayer(0.105, alpha * shimmer, 0xE2FBFF, 0.16f)
+        } else {
+            drawLayer(WallLyricPlacer.SURFACE_OFFSET, alpha)
+        }
+    }
+
+    private fun wallPaintRgb(rgb: Int, matte: Float): Int = if (matte <= 0f) rgb else mixRgb(rgb, 0x888888, matte)
+
     /** 屏幕上的东西（原版暗角之后画，不会被压暗）：驾驶舱歌词和对拍提示 */
     @EventHandler
     fun renderHud(e: HudRenderEvent) {
@@ -1461,7 +2050,7 @@ class LyricsModule : Module() {
     internal fun renderCockpit(e: HudRenderEvent? = null) {
         if (!enabled || !allowsCockpitLyrics(DangoClient.platform.hudHidden)) return
         // 切换歌词样式时让旧列表淡出。
-        if (sideVisible() || !side.idle) {
+        if (sideVisible() || (!wallVisible() && !side.idle)) {
             DangoClient.gfx.guarded { drawSide(e, current) }
         }
     }
@@ -1550,7 +2139,7 @@ class LyricsModule : Module() {
      * 返回 true = 这次滚轮归歌词；鼠标不在歌词上时返回 false，交给点歌台等别的 HUD
      */
     fun cockpitPointerScroll(x: Int, y: Int, wheel: Int): Boolean {
-        if (wheel == 0 || !allowsCockpitLyrics(DangoClient.platform.hudHidden) || !side.covers(x, y)) return false
+        if (wallVisible() || wheel == 0 || !allowsCockpitLyrics(DangoClient.platform.hudHidden) || !side.covers(x, y)) return false
         if (!enabled || !sideVisible() || current == null) return true
         val lyrics = currentKey?.let { lyricsFor(it) } ?: return true
         val rows = lyrics.lines.size
@@ -1568,7 +2157,7 @@ class LyricsModule : Module() {
      * 返回 true = 这次点击归歌词（点在行与行的空隙上也算，免得穿透给别的 HUD）
      */
     fun cockpitPointerPress(x: Int, y: Int): Boolean {
-        if (!allowsCockpitLyrics(DangoClient.platform.hudHidden) || !side.covers(x, y)) return false
+        if (wallVisible() || !allowsCockpitLyrics(DangoClient.platform.hudHidden) || !side.covers(x, y)) return false
         val s = current
         if (!enabled || !sideVisible() || s == null) return true
         val lyrics = currentKey?.let { lyricsFor(it) } ?: return true
@@ -1731,7 +2320,7 @@ class LyricsModule : Module() {
 
     /** 散落多行模式下单行的倾斜角度（0° = 水平），直接复用 [stanzaTilt] 设置。 */
     private fun scatteredTiltDeg(f: Floating): Float =
-        if (lyricLines() <= 1 || f.instrumental) 0f
+        if (wallVisible() || lyricLines() <= 1 || f.instrumental) 0f
         else StanzaBlockLayout.lineTiltDeg(f.startMs, f.lyric.text.hashCode() and 0x7FFF, stanzaTilt.value)
 
     /** [o] 在镜头视角里占据的包围盒（含原文/音译/翻译、文字倾角、Keep away 距离、可选离地抬升与动态避让） */
@@ -1987,10 +2576,10 @@ class LyricsModule : Module() {
     private val lyricSize = 10f
 
     private fun strW(s: String): Float =
-        if (smoothFont.get()) DangoClient.gfx.text.smoothWidth(s, lyricSize, CjkStyle.LYRIC) else DangoClient.gfx.text.pixelWidth(s)
+        if (activeSmoothFont()) DangoClient.gfx.text.smoothWidth(s, lyricSize, CjkStyle.LYRIC) else DangoClient.gfx.text.pixelWidth(s)
 
     private fun charW(c: Char): Float =
-        if (smoothFont.get()) DangoClient.gfx.text.smoothWidth(c.toString(), lyricSize, CjkStyle.LYRIC) else DangoClient.gfx.text.pixelCharWidth(c)
+        if (activeSmoothFont()) DangoClient.gfx.text.smoothWidth(c.toString(), lyricSize, CjkStyle.LYRIC) else DangoClient.gfx.text.pixelCharWidth(c)
 
     /** 只在晚上发光时：天黑（含下雨天变暗）慢慢亮起来，天亮慢慢灭掉。返回 0..1 */
     private var nightLevel = -1f
@@ -2051,7 +2640,13 @@ class LyricsModule : Module() {
     }
 
     /** 画一个字：y 是字的顶部（和 MC 字体一样） */
-    private fun drawGlyph(c: Char, x: Float, y: Float, rgb: Int, a: Float, smooth: Boolean, shadow: Boolean) {
+    private fun drawGlyph(c: Char, x: Float, y: Float, rgb: Int, a: Float, smooth: Boolean, shadow: Boolean) =
+        drawGlyph(c.toString(), x, y, rgb, a, smooth, shadow)
+
+    private fun drawGlyph(
+        text: String, x: Float, y: Float, rgb: Int, a: Float, smooth: Boolean, shadow: Boolean,
+        shadowAlpha: Float = 0.45f, shadowOffset: Float = 0.6f, precisePixels: Boolean = false,
+    ) {
         val pen = DangoClient.gfx.text
         if (smooth) {
             val r = (rgb shr 16 and 255) / 255f
@@ -2059,15 +2654,33 @@ class LyricsModule : Module() {
             val b = (rgb and 255) / 255f
             val baseline = y + 7.6f
             if (shadow) {
-                pen.color(0f, 0f, 0f, 0.45f * a)
-                pen.smoothText(c.toString(), x + 0.6f, baseline + 0.6f, lyricSize, CjkStyle.LYRIC)
+                pen.color(0f, 0f, 0f, shadowAlpha * a)
+                pen.smoothText(text, x + shadowOffset, baseline + shadowOffset, lyricSize, CjkStyle.LYRIC)
             }
             pen.color(r, g, b, a)
-            pen.smoothText(c.toString(), x, baseline, lyricSize, CjkStyle.LYRIC)
+            pen.smoothText(text, x, baseline, lyricSize, CjkStyle.LYRIC)
         } else {
             val alpha = (a * 255f).toInt()
-            if (alpha < 5) return                          // FontRenderer 会把 alpha<4 当成不透明
-            pen.pixelText(c.toString(), x, y, (alpha shl 24) or rgb, shadow)
+            if (alpha < 5) return // Minecraft treats very low alpha as opaque.
+            val argb = (alpha shl 24) or rgb
+            if (!precisePixels) {
+                pen.pixelText(text, x, y, argb, shadow)
+                return
+            }
+            // The pixel font takes integer coordinates. Translate so both wall paths keep fractional offsets.
+            pen.push()
+            try {
+                pen.translate(x, y)
+                val shade = (shadowAlpha * a * 255f).toInt()
+                if (shadow && shade >= 5) {
+                    pen.translate(shadowOffset, shadowOffset)
+                    pen.pixelText(text, 0f, 0f, shade shl 24, false)
+                    pen.translate(-shadowOffset, -shadowOffset)
+                }
+                pen.pixelText(text, 0f, 0f, argb, false)
+            } finally {
+                pen.pop()
+            }
         }
     }
 
@@ -2101,12 +2714,9 @@ class LyricsModule : Module() {
         }
     }
 
-    private fun drawKtvLines(
-        lines: List<String>, sung: Float, alpha: Float, top: Float,
-        useKtvColors: Boolean = true, wiggleFrame: Long? = null,
-    ) {
+    private fun drawKtvLines(lines: List<String>, sung: Float, alpha: Float, top: Float, wiggleFrame: Long? = null) {
         val seed = if (wiggleFrame != null) lines.hashCode() else 0
-        val smooth = smoothFont.get()
+        val smooth = activeSmoothFont()
         var index = 0
         var y = top
         if (smooth) DangoClient.gfx.text.beginSmooth()
@@ -2115,21 +2725,24 @@ class LyricsModule : Module() {
             var x = -width / 2f
             for (c in line) {
                 val w = charW(c)
-                if (!c.isWhitespace()) {
-                    val progress = (sung - index++).coerceIn(0f, 1f)
-                    val center = x + width / 2f + w / 2f
-                    val base = if (useKtvColors) ktvBaseColor.value else charRgb(center, width, textRgb)
-                    val draw = {
-                        if (progress < 1f) {
-                            val shadow = !glowPass && (!useKtvColors || ktvBaseShadow.get())
-                            drawGlyph(c, x, y, base, alpha, smooth, shadow)
-                        }
-                        if (progress > 0f) drawGlyph(c, x, y, ktvHighlight(center, width), alpha * progress, smooth, !glowPass && ktvSungShadow.get())
-                    }
-                    if (wiggleFrame == null) draw()
-                    else withWiggle(Glyph(c, x, y, alpha, index, base), seed, wiggleFrame, draw)
-                }
+                val glyphX = x
                 x += w
+                if (c.isWhitespace()) continue
+                val progress = (sung - index++).coerceIn(0f, 1f)
+                if (alpha <= 0.01f) continue
+                val center = glyphX + width / 2f + w / 2f
+                val base = ktvBaseColor.value
+                val draw = {
+                    if (progress < 1f) {
+                        drawGlyph(c, glyphX, y, base, alpha, smooth, !glowPass && ktvBaseShadow.get())
+                    }
+                    if (progress > 0f) {
+                        val highlight = ktvHighlight(center, width)
+                        drawGlyph(c, glyphX, y, highlight, alpha * progress, smooth, !glowPass && ktvSungShadow.get())
+                    }
+                }
+                if (wiggleFrame == null) draw()
+                else withWiggle(Glyph(c, glyphX, y, alpha, index, base), seed, wiggleFrame, draw)
             }
             y += 11f
         }
@@ -2141,7 +2754,7 @@ class LyricsModule : Module() {
      * 这样预告变成当前句时不会先消失，唱到哪里就亮到哪里
      */
     private fun drawAnimated(lines: List<String>, elapsedMs: Long, revealMs: Long, alphaMul: Float, charTimes: LongArray?, wiggleFrame: Long?, ghost: Float = 0f) {
-        val smooth = smoothFont.get()
+        val smooth = activeSmoothFont()
         val flashMode = charTimes != null && charTimes.isNotEmpty()
         var n = 0   // 非空白字符序号
         val total = lines.sumOf { it.length }.coerceAtLeast(1)
@@ -2207,7 +2820,7 @@ class LyricsModule : Module() {
      */
     private fun drawTranslation(lines: List<String>, elapsedMs: Long, revealMs: Long, alphaMul: Float, top: Float, scale: Float, settled: Boolean, wiggleFrame: Long?) {
         if (lines.isEmpty()) return
-        val smooth = smoothFont.get()
+        val smooth = activeSmoothFont()
         val pen = DangoClient.gfx.text
         val lineH = 11f
         val animate = translationAnimation.get()
@@ -2452,10 +3065,15 @@ class LyricsModule : Module() {
             f.pitch = (f.pitch + (newPitch - curPitch)).toFloat().coerceIn(-90f, 90f)
         }
 
-        val single = lyricLines() <= 1
-        active?.let { follow(it, true) }
-        if (single) fading.forEach { follow(it, true) }
-        upcoming.forEach { follow(it, true) }
+        if (wallVisible()) {
+            wallFallbackFloating?.let { follow(it, true) }
+            wallFallbackFading.forEach { follow(it, true) }
+        } else {
+            val single = lyricLines() <= 1
+            active?.let { follow(it, true) }
+            if (single) fading.forEach { follow(it, true) }
+            upcoming.forEach { follow(it, true) }
+        }
 
         fun followBlock(b: StanzaBlock) {
             b.x += carryX
@@ -3119,6 +3737,7 @@ private const val STYLE_WORLD = 0
 private const val STYLE_SIDE = 1
 private const val STYLE_BOTH = 2
 private const val STYLE_OFF = 3
+private const val STYLE_WALL = 4
 
 /** 驾驶舱歌词的配色 */
 internal const val SIDE_COVER = 0

@@ -10,7 +10,9 @@ import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
 import org.lwjgl.opengl.GL13
+import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
+import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GLContext
 
 import java.nio.ByteBuffer
@@ -103,6 +105,9 @@ void main() {
     private var height = 0
     private var maskTex = 0
     private var maskFbo = 0
+    private var maskDepthRbo = 0
+    private var maskDepthStencil = false
+    private var depthBlitFailed = false
     private val levelTex = IntArray(LEVELS)
     private val levelFbo = IntArray(LEVELS)
     private val levelW = IntArray(LEVELS)
@@ -222,6 +227,7 @@ void main() {
 
     private fun release() {
         if (maskTex != 0) GL11.glDeleteTextures(maskTex)
+        if (maskDepthRbo != 0) GL30.glDeleteRenderbuffers(maskDepthRbo)
         if (maskFbo != 0) OpenGlHelper.func_153174_h(maskFbo)
         for (i in 0 until LEVELS) {
             if (levelTex[i] != 0) GL11.glDeleteTextures(levelTex[i])
@@ -230,6 +236,8 @@ void main() {
             levelFbo[i] = 0
         }
         maskTex = 0
+        maskDepthRbo = 0
+        maskDepthStencil = false
         maskFbo = 0
     }
 
@@ -263,6 +271,46 @@ void main() {
 
     // ---------------------------------------------------------------- 使用
 
+    private fun drainGlErrors() {
+        for (ignored in 0 until 8) {
+            if (GL11.glGetError() == GL11.GL_NO_ERROR) break
+        }
+    }
+
+    private fun detachMaskDepth() {
+        if (maskFbo == 0) return
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
+        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
+        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
+        if (maskDepthRbo != 0) {
+            GL30.glDeleteRenderbuffers(maskDepthRbo)
+            maskDepthRbo = 0
+        }
+        maskDepthStencil = false
+    }
+
+    private fun ensureMaskDepth(w: Int, h: Int, useStencil: Boolean): Boolean {
+        if (!GLContext.getCapabilities().OpenGL30 || depthBlitFailed) return false
+        if (maskDepthRbo != 0 && maskDepthStencil == useStencil) return true
+        detachMaskDepth()
+        val format = if (useStencil) GL30.GL_DEPTH24_STENCIL8 else GL14.GL_DEPTH_COMPONENT24
+        val attachment = if (useStencil) GL30.GL_DEPTH_STENCIL_ATTACHMENT else GL30.GL_DEPTH_ATTACHMENT
+        val rbo = GL30.glGenRenderbuffers()
+        GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, rbo)
+        GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, w, h)
+        GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
+        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, rbo)
+        maskDepthRbo = rbo
+        maskDepthStencil = useStencil
+        val ok = isFboComplete() && GL11.glGetError() == GL11.GL_NO_ERROR
+        if (!ok) {
+            drainGlErrors()
+            detachMaskDepth()
+        }
+        return ok
+    }
+
     /** 开始往发光画布上画。返回 false 表示用不了（着色器编译失败等），这时直接跳过发光 */
     override fun begin(): Boolean {
         if (!OpenGlHelper.isFramebufferEnabled() || !ensurePrograms()) return false
@@ -286,6 +334,73 @@ void main() {
         GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, savedClear)
         GL11.glClearColor(0f, 0f, 0f, 0f)
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+        GL11.glClearColor(savedClear.get(0), savedClear.get(1), savedClear.get(2), savedClear.get(3))
+        active = true
+        return true
+    }
+
+    override fun beginDepthTested(): Boolean {
+        if (!OpenGlHelper.isFramebufferEnabled() || !ensurePrograms() ||
+            depthBlitFailed || !GLContext.getCapabilities().OpenGL30
+        ) return false
+        val w = mc.displayWidth
+        val h = mc.displayHeight
+        if (w <= 0 || h <= 0) return false
+
+        savedFbo = GL11.glGetInteger(0x8CA6 /* GL_FRAMEBUFFER_BINDING */)
+        savedViewport.clear()
+        GL11.glGetInteger(GL11.GL_VIEWPORT, savedViewport)
+
+        val prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
+        ensureTargets(w, h)
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex)
+
+        drainGlErrors()
+        val preferStencil = if (savedFbo == 0) true else {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedFbo)
+            val stencilType = GL30.glGetFramebufferAttachmentParameteri(
+                GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+            )
+            val ok = GL11.glGetError() == GL11.GL_NO_ERROR
+            drainGlErrors()
+            ok && stencilType != GL11.GL_NONE
+        }
+
+        val scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
+        if (scissorWas) GL11.glDisable(GL11.GL_SCISSOR_TEST)
+        var blitted = false
+        try {
+            for (useStencil in booleanArrayOf(preferStencil, !preferStencil)) {
+                if (!ensureMaskDepth(w, h, useStencil)) continue
+                drainGlErrors()
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedFbo)
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, maskFbo)
+                GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST)
+                if (GL11.glGetError() == GL11.GL_NO_ERROR) {
+                    blitted = true
+                    break
+                }
+                drainGlErrors()
+            }
+        } finally {
+            if (scissorWas) GL11.glEnable(GL11.GL_SCISSOR_TEST)
+        }
+
+        if (!blitted) {
+            detachMaskDepth()
+            depthBlitFailed = true
+            OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
+            return false
+        }
+
+        OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, maskFbo)
+        GL11.glViewport(0, 0, w, h)
+        savedClear.clear()
+        GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, savedClear)
+        GL11.glClearColor(0f, 0f, 0f, 0f)
+        if (scissorWas) GL11.glDisable(GL11.GL_SCISSOR_TEST)
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+        if (scissorWas) GL11.glEnable(GL11.GL_SCISSOR_TEST)
         GL11.glClearColor(savedClear.get(0), savedClear.get(1), savedClear.get(2), savedClear.get(3))
         active = true
         return true

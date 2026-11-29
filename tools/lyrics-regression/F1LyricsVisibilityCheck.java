@@ -5,6 +5,7 @@ import dangomusicce.module.impls.music.LyricsModule;
 import dangomusicce.module.impls.music.DynamicIslandModule;
 import dangomusicce.module.impls.music.NeteaseMusicModule;
 import dangomusicce.module.values.BooleanValue;
+import dangomusicce.module.values.IntValue;
 import dangomusicce.module.values.ModuleValue;
 
 public final class F1LyricsVisibilityCheck {
@@ -26,6 +27,22 @@ public final class F1LyricsVisibilityCheck {
         check(allows(allowsWorld, lyrics, false) && allows(allowsCockpit, lyrics, false),
             "the F1 preference doesn't affect rendering with the vanilla HUD visible");
         lyricsToggle.set(true);
+
+        // Wall lyric style (STYLE_WALL = 4) persistence & toggleLyrics memory
+        IntValue lyricStyle = (IntValue) fieldValue(lyrics, "lyricStyle");
+        check(lyricStyle.getMaxRange() == 4, "lyricStyle includes STYLE_WALL = 4");
+        Method wallVisible = noArgMethod(LyricsModule.class, "wallVisible");
+        Method toggleLyrics = noArgMethod(LyricsModule.class, "toggleLyrics");
+        lyricStyle.setValue(4);
+        check((Boolean) wallVisible.invoke(lyrics), "lyricStyle=4 enables wallVisible");
+        check(allows(allowsWorld, lyrics, true) && allows(allowsCockpit, lyrics, true),
+            "F1 keeps wall lyrics visible when toggle is on");
+        toggleLyrics.invoke(lyrics);
+        check(lyricStyle.getValue() == 3, "toggleLyrics hides wall lyrics to STYLE_OFF");
+        toggleLyrics.invoke(lyrics);
+        check(lyricStyle.getValue() == 4 && (Boolean) wallVisible.invoke(lyrics),
+            "toggleLyrics restores STYLE_WALL = 4 from styleBeforeOff");
+        lyricStyle.setValue(0);
 
         DynamicIslandModule island = new DynamicIslandModule();
         NeteaseMusicModule player = new NeteaseMusicModule();
@@ -55,6 +72,22 @@ public final class F1LyricsVisibilityCheck {
         ModuleValue option = field.getAnnotation(ModuleValue.class);
         check(option != null && option.persistent(), "visibility toggle is a saved setting");
         return (BooleanValue) field.get(owner);
+    }
+
+    private static Object fieldValue(Object owner, String name) throws Exception {
+        Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        ModuleValue option = field.getAnnotation(ModuleValue.class);
+        check(option != null && option.persistent(), name + " is a saved setting");
+        return field.get(owner);
+    }
+
+    private static Method noArgMethod(Class<?> owner, String name) {
+        Method m = Arrays.stream(owner.getDeclaredMethods())
+            .filter(it -> it.getName().split("\\$", 2)[0].equals(name) && it.getParameterCount() == 0)
+            .findFirst().orElseThrow(() -> new AssertionError("Missing method: " + name));
+        m.setAccessible(true);
+        return m;
     }
 
     private static Method method(Class<?> owner, String name) {

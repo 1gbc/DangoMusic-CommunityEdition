@@ -57,6 +57,8 @@ object MusicPlayer {
     @Volatile var outputVolumeScale = 1f
     val effectiveVolume: Float get() = (volume * outputVolumeScale).coerceIn(0f, 1f)
     @Volatile var playbackFades = true
+    @Volatile var seekGeneration: Int = 0
+        private set
 
     /** 声音从哪里放：0 自动（安卓用游戏的 OpenAL，电脑用 Java Sound），1 Java Sound，2 游戏的 OpenAL。换了就从当前位置重新开始放 */
     @Volatile var outputMode = OUTPUT_AUTO
@@ -736,28 +738,30 @@ object MusicPlayer {
         request.finish()
     }
 
-    fun seek(ms: Long) {
+    @Synchronized fun seek(ms: Long) {
         if (current?.source == MusicSource.APPLE) {
-            if (state != State.LOADING) AppleWebPlayer.command("seek", ms.coerceIn(0L, durationMs).toDouble() / 1000)
+            if (state != State.LOADING && AppleWebPlayer.tryCommand("seek", ms.coerceIn(0L, durationMs).toDouble() / 1000)) {
+                seekGeneration++
+            }
             return
         }
         if (audio == null) {
             // 恢复后还没加载：只改记住的进度，按播放时从这里开始
-            synchronized(this) {
-                if (state == State.PAUSED && line == null && current != null) {
-                    pausedAtMs = ms.coerceIn(0L, max(0L, durationMs - 500))
-                }
+            if (state == State.PAUSED && line == null && current != null) {
+                pausedAtMs = ms.coerceIn(0L, max(0L, durationMs - 500))
+                seekGeneration++
             }
             return
         }
-        seekLocal(ms)
+        if (seekLocal(ms)) seekGeneration++
     }
 
-    @Synchronized private fun seekLocal(ms: Long, fadeIn: Boolean = false) {
-        if (pendingFade?.pausing == false) return
+    @Synchronized private fun seekLocal(ms: Long, fadeIn: Boolean = false): Boolean {
+        if (pendingFade?.pausing == false) return false
         val bytes = audio ?: run {
-            if (state == State.PAUSED && line == null && current != null) pausedAtMs = ms.coerceIn(0L, max(0L, durationMs - 500))
-            return
+            if (state != State.PAUSED || line != null || current == null) return false
+            pausedAtMs = ms.coerceIn(0L, max(0L, durationMs - 500))
+            return true
         }
         val target = ms.coerceIn(0L, max(0L, durationMs - 500))
         // 暂停时拖动：停在新位置，仍保持暂停
@@ -766,6 +770,7 @@ object MusicPlayer {
         val gen = ++generation
         stopLine()
         startDecode(gen, bytes, target, fadeIn)
+        return true
     }
 
     @Synchronized fun stop() = stop(clearResume = true)

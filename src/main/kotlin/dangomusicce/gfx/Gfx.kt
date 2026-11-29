@@ -192,6 +192,9 @@ interface WorldView {
     /** 开始画世界里的文字：关深度测试、设好混合和贴图状态 */
     fun begin()
 
+    /** Prepare depth-tested world text inside [Gfx.guarded]. Returns false if the draw target has no depth buffer. */
+    fun beginDepthTested(): Boolean = false
+
     /**
      * 移到镜头相对坐标 (rx, ry, rz)，先绕 Y 轴转 -yaw、再绕 X 轴转 pitch（角度），
      * 然后缩放成文字坐标（x 向右、y 向下）。之后用 [TextCanvas] 画，最后 [pop]。
@@ -209,6 +212,8 @@ interface GlowPass {
     val available: Boolean
     /** 开始往发光画布上画；返回 false 表示这一帧做不了 */
     fun begin(): Boolean
+    /** 开始带世界深度缓冲的发光画布（按像素做遮挡裁剪）；失败则返回 false 退回普通 begin */
+    fun beginDepthTested(): Boolean = false
     fun end(r: Float, g: Float, b: Float, exposure: Float, spread: Float)
     /** 出错了：之后不再用发光 */
     fun disable(reason: Throwable)

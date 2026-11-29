@@ -724,7 +724,8 @@ Show lyrics when HUD is hidden	F1 隐藏界面时显示歌词
 Show when HUD is hidden	F1 隐藏界面时显示
 Keep the Dynamic Island visible when F1 hides the game HUD	按 F1 隐藏游戏界面时，仍显示灵动岛
 Keep the song request card visible when F1 hides the game HUD	按 F1 隐藏游戏界面时，仍显示点歌台卡片
-Keep 3D and cockpit lyrics visible when F1 hides the game HUD	按 F1 隐藏游戏界面时，仍显示 3D 歌词和驾驶舱歌词
+Keep 3D, wall, and cockpit lyrics visible when F1 hides the game HUD	按 F1 隐藏游戏界面时，仍显示 3D、墙面和驾驶舱歌词
+Keep world, wall, and cockpit lyrics visible when F1 hides the game HUD	按 F1 隐藏游戏界面时，仍显示 3D、墙面和驾驶舱歌词
 3D world lyrics	3D 世界歌词
 Both	两者都显示
 Side position	位置
@@ -740,7 +741,7 @@ Side text size	字号
 Text size in the side list	侧边列表的文字大小
 Side line spacing	行距
 Space between lines in the side list (it never gets so tight that lines overlap)	侧边列表每行之间的距离（调到最小也不会让两行叠在一起）
-Where lyrics appear: floating in the world, cockpit-style on the screen edge, both, or nowhere	歌词显示在哪：漂浮在世界里、像驾驶舱一样贴在屏幕边、两者都要，或者不显示
+Where lyrics appear: floating in the world, on the screen edge, both, on nearby walls, or nowhere	歌词显示在哪：3D 漂浮、贴在墙面上、像驾驶舱一样贴在屏幕边、两者都要，或者不显示
 Cockpit lyrics	驾驶舱歌词
 Hidden	不显示
 Style and translation	样式与翻译
@@ -1008,3 +1009,28 @@ Multi-line scale	多行大小
 Lyrics size when showing 2–4 lines at once	同时显示 2–4 句时的 3D 歌词字号（与单行大小各自独立）
 3D lyrics · Multi-line	3D 歌词 · 多行设置
 Layout, tilt and fade behavior	多行排版、倾角与唱完淡出
+Wall lyrics	墙面歌词
+Wall lyrics · Basic	墙面歌词 · 基础
+Wall scanning, trail and visual look	找墙距离、留痕句数与墙面质感
+3D and wall lyrics · Font and colors	3D 与墙面歌词 · 字体与配色
+Font, color palette and rainbow speed	字体、渐变配色与彩虹速度
+3D lyrics · Advanced	3D 歌词 · 高级微调
+Placement, glow and motion	空间避让、光晕与动态效果
+3D and wall lyrics · KTV	3D 与墙面歌词 · KTV 逐字
+Word-by-word highlight and shadow	逐字点亮进度、底色与阴影
+Wall lyric size	墙面字号大小
+Scale multiplier for wall-projected lyrics	贴在墙上的歌词大小比例（在墙不够宽时会自动缩小）
+Wall lyric trail	留痕句数
+How many current and recent lines stay on nearby walls	当前句和走过留在身后墙上的旧句加起来最多保留几句
+Wall search distance	最远找墙距离
+Maximum distance in blocks to look for solid walls	往前方与左右最多在多少格范围内找合适的墙面
+Wall lyric look	墙面质感
+Painted graffiti style or holographic projection style	选择实心油漆般的「墙绘涂鸦」，或带扫光出现感的「全息投影」
+Painted graffiti	墙绘涂鸦
+Holographic projection	全息投影
+When no wall is available	没墙时处理
+Float automatically or hide until a wall is available	在野外平原或高空找不到墙面时怎么办
+Float automatically	自动退回空中
+Hide until a wall is available	暂不显示
+Wall lyric font	墙面歌词字体
+Pixel font, smooth font, or a .ttf / .otf font from config/dangomusicce/fonts for wall lyrics	墙面歌词独立字体：可选像素字体、默认平滑字体、字体文件夹或系统字体（与 3D / 驾驶舱互不干扰）

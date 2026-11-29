@@ -28,6 +28,7 @@ import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
+import org.lwjgl.opengl.GL30
 import org.lwjgl.util.vector.Matrix4f
 
 import kotlin.math.max
@@ -269,6 +270,37 @@ object LegacyWorld : WorldView {
         LegacyGfx.prepareTextState()
         GlStateManager.disableDepth()
         GlStateManager.depthMask(false)
+    }
+
+    override fun beginDepthTested(): Boolean {
+        val hasDepth = try {
+            for (ignored in 0 until 8) {
+                if (GL11.glGetError() == GL11.GL_NO_ERROR) break
+            }
+            val fbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING)
+            if (fbo == 0 || GL11.glGetError() != GL11.GL_NO_ERROR) {
+                true
+            } else {
+                val depthType = GL30.glGetFramebufferAttachmentParameteri(
+                    GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+                )
+                val depthStencilType = GL30.glGetFramebufferAttachmentParameteri(
+                    GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+                )
+                if (GL11.glGetError() != GL11.GL_NO_ERROR) true
+                else depthType != GL11.GL_NONE || depthStencilType != GL11.GL_NONE
+            }
+        } catch (_: Throwable) {
+            true
+        }
+        if (!hasDepth) return false
+        LegacyGfx.prepareTextState()
+        GlStateManager.enableDepth()
+        GL11.glDepthFunc(GL11.GL_LEQUAL)
+        GlStateManager.depthMask(false)
+        GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL)
+        GL11.glPolygonOffset(-1f, -2f)
+        return true
     }
 
     override fun push(rx: Double, ry: Double, rz: Double, yaw: Float, pitch: Float, scale: Float) {

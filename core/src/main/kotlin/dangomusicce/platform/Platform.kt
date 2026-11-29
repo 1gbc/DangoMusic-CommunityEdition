@@ -2,6 +2,8 @@ package dangomusicce.platform
 
 import java.nio.file.Path
 
+enum class WallCell { UNLOADED, OPEN, BACKING, BLOCKED, FOLIAGE, WATER }
+
 /**
  * 共用代码需要从游戏拿的东西。每个 Minecraft 版本的平台层各实现一份。
  *
@@ -82,6 +84,12 @@ interface Platform {
 
     /** 玩家所在维度；用于远端歌词投影的同维度判断。 */
     val dimension: Int get() = 0
+
+    /** Identity of the current world, or null when no world is loaded. */
+    val wallWorldToken: Any? get() = null
+
+    /** Query loaded wall geometry on the game thread. */
+    fun wallCell(x: Int, y: Int, z: Int): WallCell = WallCell.UNLOADED
 
     /** 天黑的程度（原版的 sky darken：0 = 白天，11 = 半夜，下雨也会变暗）；不在世界里时是 null */
     val skyDarken: Int? get() = null

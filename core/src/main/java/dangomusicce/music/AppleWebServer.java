@@ -170,17 +170,21 @@ public final class AppleWebServer implements AutoCloseable {
         loadQueuedAt=TRACE_TIMING?System.nanoTime():0L;
         JsonObject c=new JsonObject(),v=new JsonObject();c.addProperty("id",sequence);c.addProperty("name","load");v.addProperty("id",id);v.addProperty("library",library);c.add("value",v);enqueue(c,loadQueuedAt);
     }
-    public synchronized void command(String name,Double value){
+    public void command(String name,Double value){
+        tryCommand(name,value);
+    }
+    synchronized boolean tryCommand(String name,Double value){
         if(!Arrays.asList("play","pause","stop","next","previous","seek","volume","show","hide","login","shutdown").contains(name))throw new IllegalArgumentException("Unsupported control");
         if((name.equals("seek")||name.equals("volume"))&&(value==null||Double.isNaN(value)||Double.isInfinite(value)||value<0||value>(name.equals("volume")?1:86400)))throw new IllegalArgumentException("Invalid control value");
-        if(!connected())return;
-        if(name.equals("volume")){pendingVolume=value;pendingVolumeAt=System.nanoTime();return;}
+        if(!connected())return false;
+        if(name.equals("volume")){pendingVolume=value;pendingVolumeAt=System.nanoTime();return true;}
         if(name.equals("stop")){stopped=true;state=null;clearLoad();clearPlaybackCommands();}
         if(name.equals("next")||name.equals("previous"))clearLoad();
         if(name.equals("play"))loadFailure="";
-        if(commands.size()>=16){error="Apple Music controls are waiting for the browser";return;}
+        if(commands.size()>=16){error="Apple Music controls are waiting for the browser";return false;}
         if(Arrays.asList("play","next","previous").contains(name))stopped=false;
         JsonObject c=new JsonObject();c.addProperty("id",++sequence);c.addProperty("name",name);if(value!=null)c.addProperty("value",value);enqueue(c,System.nanoTime());
+        return true;
     }
     private void handle(HttpExchange x) throws IOException {
         try {

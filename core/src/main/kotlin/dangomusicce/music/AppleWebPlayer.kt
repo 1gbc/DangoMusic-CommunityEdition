@@ -132,8 +132,17 @@ object AppleWebPlayer {
         } catch (_: Exception) { message = "Apple Music could not load this song"; false }
     }
     fun command(name: String, value: Double? = null) {
+        tryCommand(name, value)
+    }
+
+    internal fun tryCommand(name: String, value: Double?): Boolean {
         if (name == "stop") { loadStartedAt = 0L; stationActive = false; playbackFailure = "" }
-        try { server?.command(name, value) } catch (_: Exception) { message = "Apple Music control failed" }
+        return try {
+            server?.tryCommand(name, value) == true
+        } catch (_: Exception) {
+            message = "Apple Music control failed"
+            false
+        }
     }
     fun tick() {
         val apple = MusicSources.selected == MusicSource.APPLE

@@ -17,6 +17,7 @@ import dangomusicce.platform.Platform
 import dangomusicce.platform.ListenerEnvironment
 import dangomusicce.platform.PlayerAction
 import dangomusicce.platform.PlayerKeyBinding
+import dangomusicce.platform.WallCell
 import net.minecraft.client.Minecraft
 import net.minecraft.block.Block
 import net.minecraft.block.BlockLeaves
@@ -28,6 +29,7 @@ import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.util.MathHelper
 import net.minecraft.util.MovingObjectPosition
 import net.minecraft.util.Vec3
+import net.minecraft.world.chunk.EmptyChunk
 import net.minecraftforge.common.MinecraftForge
 import org.lwjgl.input.Keyboard
 import org.lwjgl.input.Mouse
@@ -118,6 +120,35 @@ private class ClientPlatform(override val configDir: Path) : Platform {
     override val skyDarken get() = client.theWorld?.skylightSubtracted
     override val player get() = RenderCameraPose.pose(client)
     override val dimension get() = client.thePlayer?.dimension ?: 0
+    override val wallWorldToken get() = client.theWorld
+
+    override fun wallCell(x: Int, y: Int, z: Int): WallCell {
+        val world = client.theWorld ?: return WallCell.UNLOADED
+        if (y !in 0..255 || !world.blockExists(x, y, z)) return WallCell.UNLOADED
+        // The 1.7.10 client chunk provider also reports its placeholder as existing.
+        if (world.getChunkFromBlockCoords(x, z) is EmptyChunk) return WallCell.UNLOADED
+        return try {
+            val block = world.getBlock(x, y, z)
+            val meta = world.getBlockMetadata(x, y, z)
+            if (block.isAir(world, x, y, z)) return WallCell.OPEN
+            val material = block.material
+            if (material == Material.water) return WallCell.WATER
+            if (material.isLiquid) return WallCell.BLOCKED
+            if (block is BlockLeaves || material == Material.leaves) return WallCell.FOLIAGE
+            block.setBlockBoundsBasedOnState(world, x, y, z)
+            val collision = block.getCollisionBoundingBoxFromPool(world, x, y, z) ?: return WallCell.OPEN
+            if (!material.blocksMovement()) {
+                return WallCell.BLOCKED
+            }
+            val fullBounds = block.blockBoundsMinX == 0.0 && block.blockBoundsMinY == 0.0 && block.blockBoundsMinZ == 0.0 &&
+                block.blockBoundsMaxX == 1.0 && block.blockBoundsMaxY == 1.0 && block.blockBoundsMaxZ == 1.0
+            val fullCollision = collision.minX == x.toDouble() && collision.minY == y.toDouble() && collision.minZ == z.toDouble() &&
+                collision.maxX == x + 1.0 && collision.maxY == y + 1.0 && collision.maxZ == z + 1.0
+            if (fullBounds && fullCollision) WallCell.BACKING else WallCell.BLOCKED
+        } catch (_: Throwable) {
+            WallCell.BLOCKED
+        }
+    }
 
     private val absorption = IdentityHashMap<Block, Float>()
     private val soundDirections = arrayOf(

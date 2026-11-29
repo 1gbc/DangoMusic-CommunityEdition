@@ -140,11 +140,16 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         "requestHudBackground" to HudBackground.entries.map { it.label },
         "islandBackground" to HudBackground.entries.map { it.label },
         "neteaseInterfaceStyle" to listOf("NetEase classic style", "NetEase Apple style"),
-        "lyricStyle" to listOf("3D world lyrics", "Cockpit lyrics", "Both", "Hidden"),
+        "lyricStyle" to listOf("3D world lyrics", "Cockpit lyrics", "Both", "Hidden", "Wall lyrics"),
+        "wallLook" to listOf("Painted graffiti", "Holographic projection"),
+        "wallFallback" to listOf("Float automatically", "Hide until a wall is available"),
         "worldLyricLayout" to listOf("Scattered", "Stanza blocks"),
         "sidePosition" to listOf("Left middle", "Left bottom", "Right middle"),
         "sideColors" to listOf("Cover color", "Custom color", "Cover gradient", "Rainbow", "Aurora"),
         "shareQuality" to listOf("Standard (128k)", "Higher (192k)", "High (320k)"),
+    )
+    private val choiceOrder = mapOf(
+        "lyricStyle" to listOf(0, 4, 1, 2, 3),
     )
 
     /** 显示成百分比的选项 */
@@ -400,7 +405,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 val (ann, v) = left.remove(k) ?: return@mapNotNull null
                 val ctl = when {
                     k == "language" -> Ctl.LANGUAGE
-                    k in setOf("lyricFont", "sideFont", "requestHudFont", "islandFont") || k.endsWith("MenuFont") -> Ctl.FONT
+                    k in setOf("lyricFont", "wallFont", "sideFont", "requestHudFont", "islandFont") || k.endsWith("MenuFont") -> Ctl.FONT
                     k in choiceLabels -> Ctl.CHOICE
                     v is BooleanValue -> Ctl.TOGGLE
                     k == "openKey" || (k.startsWith("key") && v is IntValue) -> Ctl.KEY
@@ -419,6 +424,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 val value = if (ctl == Ctl.FONT) {
                     val smooth = when (k) {
                         "lyricFont" -> all.getValue("smoothFont").second as BooleanValue
+                        "wallFont" -> all.getValue("wallSmoothFont").second as BooleanValue
                         "sideFont" -> all.getValue("sideSmoothFont").second as BooleanValue
                         else -> null
                     }
@@ -439,6 +445,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val lm = mm.get(LyricsModule::class.java)
         val style = lm.lyricStyle
         val world = { style.value == 0 || style.value == 2 }
+        val wall = { style.value == 4 }
+        val worldOrWall = { world() || wall() }
         val side = { style.value == 1 || style.value == 2 }
         val anyLyrics = { style.value != 3 }
         val colors = lm.lyricColors
@@ -459,6 +467,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             fmts = mapOf(
                 "spread" to degrees,
                 "glowRadius" to ::percent,
+                "wallScale" to ::percent,
+                "wallMaxDistance" to { v: Any -> I18n.format("%s blocks", (v as IntValue).value) },
                 "danceSquash" to ::percent,
                 "danceStretch" to ::percent,
                 "danceOffset" to { v: Any -> "${(v as IntValue).value} ms" },
@@ -471,6 +481,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             shows = mapOf(
                 // 拆分歌词改的是歌词数据本身（歌词页也受影响），不随样式收起
                 "translation" to anyLyrics, "autoContrast" to anyLyrics, "worldWhileHudHidden" to anyLyrics,
+                "lyricFont" to world, "wallFont" to wall,
                 "sideColor" to { lm.sideColors.value == 1 },
                 // 音译 3D 和驾驶舱都有；翻译的动画只有 3D 歌词有
                 "romanization" to anyLyrics, "translationAnimation" to world, "translationWiggle" to world,
@@ -501,6 +512,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             ),
         )
         ly.left.remove("smoothFont")   // 合进了"歌词字体"那一行
+        ly.left.remove("wallSmoothFont") // 合进了"墙面歌词字体"那一行
         ly.left.remove("sideSmoothFont") // 合进了"驾驶舱字体"那一行
         ly.left.remove("worldMode")    // 由“歌词样式”统一管（旧存档里关着的话，启动时换算成“不显示”）
         ly.left.remove("styleBeforeOff") // 快捷键内部记的值
@@ -513,17 +525,25 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
         }
         lyrics += Group("3D lyrics · Basic", "Font, colors and visibility", lm, false,
-            ly.take(listOf("scale", "multiLineScale", "lyricFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed", "distance", "worldLyricLines", "glow")),
+            ly.take(listOf("scale", "multiLineScale", "distance", "worldLyricLines", "glow")),
             show = world, collapsible = false)
+        lyrics += Group("Wall lyrics · Basic", "Wall scanning, trail and visual look", lm, false,
+            ly.take(listOf("wallScale", "wallLines", "wallMaxDistance", "wallLook", "wallFallback")),
+            show = wall, collapsible = false)
+        lyrics += Group("3D and wall lyrics · Font and colors", "Font, color palette and rainbow speed", lm, false,
+            ly.take(listOf("lyricFont", "wallFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed")),
+            show = worldOrWall, collapsible = false)
         lyrics += Group("3D lyrics · Multi-line", "Layout, tilt and fade behavior", lm, false,
             ly.take(listOf("worldLyricLayout", "stanzaTilt", "stanzaHideSung")),
             show = multiLineGroupShow)
-        lyrics += Group("3D lyrics · Advanced", "Placement, glow, motion and KTV", lm, false, ly.take(listOf(
+        lyrics += Group("3D lyrics · Advanced", "Placement, glow and motion", lm, false, ly.take(listOf(
             "stayOnScreen", "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread",
             "glowNightOnly", "glowStrength", "glowRadius",
             "wiggle", "wiggleFps", "wiggleAmount", "wordPop", "textFlash", "flashSize", "translationAnimation", "translationWiggle",
-            "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
         )), show = world)
+        lyrics += Group("3D and wall lyrics · KTV", "Word-by-word highlight and shadow", lm, false, ly.take(listOf(
+            "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
+        )), show = worldOrWall)
         lyrics += Group("Cockpit lyrics · Basic", "Position, font and style", lm, false, ly.take(listOf(
             "sidePosition", "sideFont", "sideLines", "sideTextSize", "sideColors", "sideColor", "sideGlow", "sideGlass",
         )), show = side, collapsible = false,
@@ -1719,11 +1739,12 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     choiceMotion.snap(false)
                     choiceLastNanos = 0L
                 }
+                val order = choiceOrder[r.key]
                 choiceRow = r
                 choiceValue = v
-                choiceOptions = labels
-                choiceSelectedIndex = { v.value - v.minRange }
-                choiceOnSelect = { idx -> v.setValue(v.minRange + idx) }
+                choiceOptions = if (order == null) labels else order.map { labels[it] }
+                choiceSelectedIndex = { if (order == null) v.value - v.minRange else order.indexOf(v.value) }
+                choiceOnSelect = { idx -> v.setValue(if (order == null) v.minRange + idx else order[idx]) }
                 choiceOpen = true
                 choiceAnchor = box
                 choiceScroll = 0f

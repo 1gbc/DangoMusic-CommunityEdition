@@ -35,6 +35,10 @@ class GlStateSnapshot {
     private var scissorW = 0
     private var scissorH = 0
     private var depthMask = true
+    private val depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC)
+    private val polygonOffsetFill = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL)
+    private val polygonOffsetFactor = GL11.glGetFloat(GL11.GL_POLYGON_OFFSET_FACTOR)
+    private val polygonOffsetUnits = GL11.glGetFloat(GL11.GL_POLYGON_OFFSET_UNITS)
     private var srcRgb = GL11.GL_ONE
     private var dstRgb = GL11.GL_ZERO
     private var srcAlpha = GL11.GL_ONE
@@ -132,6 +136,10 @@ class GlStateSnapshot {
 
         GlStateManager.depthMask(depthMask)
         GL11.glDepthMask(depthMask)
+        GL11.glDepthFunc(depthFunc)
+        GL11.glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits)
+        if (polygonOffsetFill) GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL)
+        else GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL)
         GlStateManager.tryBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
         GL14.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
         GL14.glBlendEquation(blendEquation)
