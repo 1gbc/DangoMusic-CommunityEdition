@@ -310,7 +310,7 @@ object NearbyAudioPlayer {
                         baseMs = startMs
                         pausedAtMs = startMs
                         clockStartNanos = System.nanoTime()
-                        appliedVolume = (volume * distanceGain).coerceIn(0f, 1f)
+                        appliedVolume = (volume * distanceGain * MusicPlayer.outputVolumeScale).coerceIn(0f, 1f)
                         opened.setVolume(appliedVolume)
                         if (state == State.PAUSED || suppressed) opened.stop() else {
                             opened.start()
@@ -339,7 +339,7 @@ object NearbyAudioPlayer {
                     }
                 }
 
-                val wantedVolume = (volume * distanceGain).coerceIn(0f, 1f)
+                val wantedVolume = (volume * distanceGain * MusicPlayer.outputVolumeScale).coerceIn(0f, 1f)
                 if (wantedVolume != appliedVolume) {
                     out?.setVolume(wantedVolume)
                     appliedVolume = wantedVolume
@@ -424,7 +424,7 @@ object NearbyAudioPlayer {
     private fun applyVolume() {
         val out = output ?: return
         try {
-            out.setVolume((volume * distanceGain).coerceIn(0f, 1f))
+            out.setVolume((volume * distanceGain * MusicPlayer.outputVolumeScale).coerceIn(0f, 1f))
         } catch (_: Exception) {
         }
     }

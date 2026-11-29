@@ -140,8 +140,9 @@ object AppleWebPlayer {
         if (selected && !apple) { command("stop"); MusicPlayer.clearAppleState() }
         selected = apple
         if (!apple) return
-        if (connected && lastVolume != MusicPlayer.volume) {
-            lastVolume = MusicPlayer.volume
+        val wantedVolume = MusicPlayer.effectiveVolume
+        if (connected && lastVolume != wantedVolume) {
+            lastVolume = wantedVolume
             command("volume", lastVolume.toDouble())
         }
         val s = server?.snapshot()

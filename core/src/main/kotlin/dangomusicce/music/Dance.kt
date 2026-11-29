@@ -33,6 +33,8 @@ object Dance {
     @Volatile var spinSpeed = 1f
     /** 踩点偏移（ms，正 = 往后推），各人声卡延迟不一样，用来对准 */
     @Volatile var offsetMs = 0
+    /** 跳舞生效范围（以玩家为中心的半径，格） */
+    @Volatile var radius = 64
     /** 自动从鼓点估 BPM */
     @Volatile var auto = true
     /** 左键点 [TAP_COUNT] 下自己对拍 */

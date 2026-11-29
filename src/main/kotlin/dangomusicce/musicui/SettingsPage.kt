@@ -149,7 +149,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
 
     /** 显示成百分比的选项 */
     private val percentKeys = setOf(
-        "glowRadius", "posX", "posY", "danceSquash", "danceStretch",
+        "glowRadius", "posX", "posY", "danceSquash", "danceStretch", "inactiveVolume",
         "sideOpacity", "sideTint", "sideBrightness", "sideOtherLines", "sideGlowStrength", "sideRefraction",
         "sideInertiaStrength",
     )
@@ -450,7 +450,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 "flashSize" to "textFlash",
                 "ktvLyricColors" to "ktvMode", "ktvInstrumental" to "ktvMode", "ktvBaseColor" to "ktvMode",
                 "ktvBaseShadow" to "ktvMode", "ktvSungShadow" to "ktvMode",
-                "danceAuto" to "dance", "danceTap" to "dance", "danceSpin" to "dance", "danceSquash" to "dance", "danceStretch" to "dance", "danceOffset" to "dance",
+                "danceAuto" to "dance", "danceTap" to "dance", "danceSpin" to "dance", "danceSquash" to "dance", "danceStretch" to "dance", "danceOffset" to "dance", "danceRadius" to "dance",
                 "danceSpinSpeed" to "danceSpin",
                 "translationAnimation" to "translation", "translationWiggle" to "translation", "translationColor" to "translation",
                 "sideRefraction" to "sideGlass",
@@ -462,6 +462,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 "danceSquash" to ::percent,
                 "danceStretch" to ::percent,
                 "danceOffset" to { v: Any -> "${(v as IntValue).value} ms" },
+                "danceRadius" to { v: Any -> I18n.format("%s blocks", (v as IntValue).value) },
                 "danceSpinSpeed" to { v: Any -> "%.2f×".format((v as FloatValue).value) },
                 "sideTilt" to degrees, "sidePitch" to degrees, "sideItalic" to degrees,
                 "stanzaTilt" to { v: Any -> "%.1f°".format((v as FloatValue).value) },
@@ -479,6 +480,12 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 // 转圈速度跟着"转圈"走（deps），总开关关了也要收起
                 "danceSpinSpeed" to bool(lm, "dance")::get,
                 // 文闪自己排版，只用一句：开着文闪（非 KTV）时收起句数与多行排版
+                "scale" to bool(lm, "textFlash").let { flash ->
+                    { lm.worldLyricLines.value <= 1 || (flash.get() && !lm.ktvMode.get()) }
+                },
+                "multiLineScale" to bool(lm, "textFlash").let { flash ->
+                    { lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+                },
                 "worldLyricLines" to bool(lm, "textFlash").let { flash -> { !flash.get() || lm.ktvMode.get() } },
                 "worldLyricLayout" to bool(lm, "textFlash").let { flash ->
                     { lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
@@ -502,11 +509,17 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val presetRow = Row("Quick presets", "One-click lyric styles", Unit, Ctl.PRESET, null, { "" }, key = "lyricPreset")
         lyrics += Group("Lyrics", "Style, translation & quick presets", lm, false,
             ly.take(listOf("lyricStyle", "translation", "romanization")) + listOf(presetRow), collapsible = false)
+        val multiLineGroupShow = bool(lm, "textFlash").let { flash ->
+            { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+        }
         lyrics += Group("3D lyrics · Basic", "Font, colors and visibility", lm, false,
-            ly.take(listOf("scale", "lyricFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed", "distance", "worldLyricLines", "worldLyricLayout", "stanzaTilt", "stanzaHideSung", "stayOnScreen", "glow")),
+            ly.take(listOf("scale", "multiLineScale", "lyricFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed", "distance", "worldLyricLines", "glow")),
             show = world, collapsible = false)
+        lyrics += Group("3D lyrics · Multi-line", "Layout, tilt and fade behavior", lm, false,
+            ly.take(listOf("worldLyricLayout", "stanzaTilt", "stanzaHideSung")),
+            show = multiLineGroupShow)
         lyrics += Group("3D lyrics · Advanced", "Placement, glow, motion and KTV", lm, false, ly.take(listOf(
-            "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread",
+            "stayOnScreen", "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread",
             "glowNightOnly", "glowStrength", "glowRadius",
             "wiggle", "wiggleFps", "wiggleAmount", "wordPop", "textFlash", "flashSize", "translationAnimation", "translationWiggle",
             "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
@@ -521,14 +534,14 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             "sideTint", "sideBrightness", "sideOpacity", "sideOtherLines", "sideTextGlow", "sideGlowStrength", "sideRefraction",
         )), show = side)
         lyrics += Group("Lyric processing", "Contrast and line splitting", lm, false, ly.take(listOf("autoContrast", "splitLines")))
-        val dance = ly.take(listOf("dance", "danceSquash", "danceStretch", "danceSpin", "danceSpinSpeed", "danceAuto", "danceTap", "danceOffset"))
+        val dance = ly.take(listOf("dance", "danceRadius", "danceSquash", "danceStretch", "danceSpin", "danceSpinSpeed", "danceAuto", "danceTap", "danceOffset"))
         ly.take().let { if (it.isNotEmpty()) lyrics += Group("Other", "More", lm, false, it) }
 
         // ---------------------------------------------------------------- 音乐与 HUD
         val original = bool(module, "originalAudio")
         val player = Src(module,
             deps = mapOf("envRain" to "envAudio", "envStrength" to "envAudio", "envRays" to "envAudio"),
-            fmts = mapOf("envStrength" to ::percent,
+            fmts = mapOf("envStrength" to ::percent, "inactiveVolume" to ::percent,
                 "requestPosX" to ::percent, "requestPosY" to ::percent,
                 "requestHudTextSize" to { (it as IntValue).value.toString() + "%" },
                 "requestNoticeSeconds" to { I18n.format("%s s", (it as IntValue).value) }),
@@ -548,7 +561,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             "islandAnimations" to { !islandModule.hasPlayerCardLayout },
         ))
         player.left.remove("volume") // Volume remains on the controls and is still persisted.
-        val playback = player.take(listOf("originalAudio", "normalize", "playbackFades", "resumeSession"))
+        player.left.remove("inactiveAutoPause") // 合进「ESC 或后台时音量」同一行内显示
+        val playback = player.take(listOf("inactiveVolume", "originalAudio", "normalize", "playbackFades", "resumeSession"))
         val environment = player.take(listOf("envAudio", "envRain", "envStrength"))
         val looks = player.take(listOf("language", "collapseSettingsOnClose"))
         val neteaseLooks = player.take(listOf(
@@ -1412,12 +1426,16 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             Ctl.PRESET -> 156f
     }
 
-    private fun rowHeight(r: Row, width: Float): Float =
-        if (width >= preferredControlWidth(r, width) + 76f) rowH else if (r.desc.isEmpty()) 54f else 68f
+    private fun rowHeight(r: Row, width: Float): Float {
+        if (r.key == "inactiveVolume") {
+            return if (width >= preferredControlWidth(r, width) + 76f) 66f else 88f
+        }
+        return if (width >= preferredControlWidth(r, width) + 76f) rowH else if (r.desc.isEmpty()) 54f else 68f
+    }
 
     private fun drawRow(b: LayoutBounds, r: Row, clip: LayoutBounds, allowRowReset: Boolean = false) {
         val ctlW = preferredControlWidth(r, b.width).coerceAtMost(b.width.coerceAtLeast(0f))
-        val stacked = b.height > rowH
+        val stacked = if (r.key == "inactiveVolume") b.height > 66f else b.height > rowH
         val hasIslandPreview = r.key == "islandLayout" || r.key == "islandBackground"
         val forcedLyricPosition = (r.key == "facePlayer" || r.key == "keepAway") &&
             module.lyrics()?.staysOnScreen() == true
@@ -1447,7 +1465,12 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             .coerceAtLeast(0f)
         ui.text(ui.trim(I18n.text(r.label), textW, 12f, Theme.FONT_MEDIUM), textX, b.y + 10f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
         val descSize = maxOf(9.5f, (9f / ui.scale).coerceAtMost(12f))
-        val description = if (forcedLyricPosition) "Required while Stay on screen is enabled" else r.desc
+        val description = when {
+            forcedLyricPosition -> "Required while Stay on screen is enabled"
+            r.key == "inactiveVolume" && module.inactiveAutoPause.get() ->
+                "Auto-pause is on; turn it off to adjust paused/background volume instead"
+            else -> r.desc
+        }
         if (description.isNotEmpty()) ui.text(ui.trim(I18n.text(description), textW, descSize),
             textX, b.y + 27f, descSize, Theme.TEXT_TERTIARY)
         val cy = if (stacked) b.bottom - 15f else b.y + b.height / 2f
@@ -1458,7 +1481,25 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 ui.toggleSwitch(LayoutBounds(cx, cy - 10f, ui.switchWidth, 20f),
                     forcedLyricPosition || v.get(), clip, key = v, enabled = !forcedLyricPosition, accent = accent) { v.toggle() }
             }
-            Ctl.SLIDER -> drawSlider(b, r, clip, cx, cy)
+            Ctl.SLIDER -> if (r.key == "inactiveVolume") {
+                val ap = module.inactiveAutoPause
+                val apOn = ap.get()
+                val toggleY = if (stacked) b.bottom - 42f else b.y + 8f
+                val swBox = LayoutBounds(b.right - ui.switchWidth, toggleY, ui.switchWidth, 20f)
+                val apLabel = I18n.text("Auto-pause")
+                val apW = ui.width(apLabel, 11f, Theme.FONT_MEDIUM)
+                ui.text(apLabel, swBox.x - apW - 8f, toggleY + 10f - 11f * 0.39f - 0.5f, 11f,
+                    if (apOn) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, Theme.FONT_MEDIUM)
+                ui.toggleSwitch(swBox, apOn, clip, key = ap, enabled = true, accent = accent) { ap.toggle() }
+                val sliderCy = if (stacked) b.bottom - 14f else b.bottom - 16f
+                if (apOn) {
+                    ui.ctx.pushOpacity(0.35f)
+                    drawSlider(b, r, clip, cx, sliderCy, enabled = false)
+                    ui.ctx.popOpacity()
+                } else {
+                    drawSlider(b, r, clip, cx, sliderCy, enabled = true)
+                }
+            } else drawSlider(b, r, clip, cx, cy)
             Ctl.CACHE -> drawCacheButton(r.value as CacheAction, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
             Ctl.BILIBILI -> drawBilibiliButton(r.value as BilibiliAction, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
             Ctl.PRESET -> drawPresets(r, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
@@ -2358,7 +2399,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         }
     }
 
-    private fun drawSlider(b: LayoutBounds, r: Row, clip: LayoutBounds, cx: Float, cy: Float) {
+    private fun drawSlider(b: LayoutBounds, r: Row, clip: LayoutBounds, cx: Float, cy: Float, enabled: Boolean = true) {
         val ctx = ui.ctx
         val track = LayoutBounds(cx + 2f, cy - 2f, (b.right - cx - 58f).coerceAtLeast(1f), 4f)
         val p = when (val v = r.value) {
@@ -2366,15 +2407,15 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             is FloatValue -> v.normalize()
             else -> 0f
         }.coerceIn(0f, 1f)
-        val active = dragValue === r.value
+        val active = enabled && dragValue === r.value
         if (active && dragScale == 0f) dragTrack = track
         ctx.drawShape(track, ShapeStyle(Theme.TRACK, 2f))
         ctx.drawShape(LayoutBounds(track.x, track.y, track.width * p, track.height), ShapeStyle(accent, 2f))
-        val k = if (active || ui.hover(track.expand(6f, 10f))) 14f else 11f
+        val k = if (enabled && (active || ui.hover(track.expand(6f, 10f)))) 14f else 11f
         ctx.drawShape(LayoutBounds(track.x + track.width * p - k / 2f, cy - k / 2f, k, k), ShapeStyle(Color(1f, 1f, 1f, 1f), k / 2f))
         // 数值：点一下可以直接输入
         val vb = LayoutBounds(b.right - 46f, cy - 10f, 46f, 20f)
-        if (editRow === r) {
+        if (enabled && editRow === r) {
             editRect = vb
             ui.card(vb, Theme.CARD_HOVER, 6f)
             ctx.drawShape(vb, ShapeStyle(Color(0f, 0f, 0f, 0f), 6f, 1f, accent))
@@ -2384,11 +2425,12 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         } else {
             val s = r.fmt(r.value)
             val sw = ui.width(s, 11f, Theme.FONT_SEMIBOLD)
-            val hot = ui.hover(vb)
+            val hot = enabled && ui.hover(vb)
             if (hot) ui.card(LayoutBounds(b.right - sw - 6f, cy - 10f, sw + 6f, 20f), Theme.CARD_HOVER, 6f)
             ui.text(s, b.right - sw - (if (hot) 3f else 0f), cy - 11f * 0.39f - 0.5f, 11f,
                 if (active) accent else if (hot) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, Theme.FONT_SEMIBOLD)
         }
+        if (!enabled) return
         ui.hits += vb.intersect(clip) to { startEdit(r) }
         ui.hits += track.expand(8f, 12f).intersect(clip) to {
             dragValue = r.value

@@ -57,6 +57,9 @@ interface Platform {
     /** 原版主菜单（或其子类）；其他界面不接管播放器打开键。 */
     val inMainMenu: Boolean get() = false
 
+    /** 单机暂停（按 Esc）或游戏窗口退到后台：用于自动压低/静音播放音量。 */
+    val playbackDucked: Boolean get() = false
+
     /** 聊天栏开着 */
     val chatOpen: Boolean
 

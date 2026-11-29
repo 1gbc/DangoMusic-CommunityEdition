@@ -43,6 +43,7 @@ import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -290,6 +291,11 @@ class LyricsModule : Module() {
     @ModuleValue("Scale", "Lyrics size")
     private val scale = FloatValue(0.5f, 3f, 1f, 1)
 
+    @ModuleValue("Multi-line scale", "Lyrics size when showing 2–4 lines at once")
+    private val multiLineScale = FloatValue(0.4f, 3f, 0.8f, 1)
+
+    private fun activeScale(): Float = if (lyricLines() > 1) multiLineScale.value else scale.value
+
     @ModuleValue("Distance", "How far away 3D lyrics appear (blocks)")
     private val distance = FloatValue(3f, 40f, 10f, 1)
 
@@ -433,6 +439,9 @@ class LyricsModule : Module() {
     @ModuleValue("Beat offset", "Move the bounce earlier or later if it doesn't land on the beat")
     private val danceOffset = IntValue(-300, 300, 0)
 
+    @ModuleValue("Dance radius", "Only creatures within this distance of you dance to the beat (blocks)")
+    private val danceRadius = IntValue(1, 4096, 64)
+
     @ModuleValue("Lyric colors", "Where the lyric and translation colors come from")
     internal val lyricColors = IntValue(COLORS_CUSTOM, COLORS_RAINBOW, COLORS_GRADIENT)
 
@@ -521,8 +530,6 @@ class LyricsModule : Module() {
         var fadeNanos = FADE_NANOS
         /** 开始淡出时的播放位置：多句里淡出的句子停在那一刻的样子，拖回进度时不会突然变回没唱到的样子 */
         var fadeSongMs = -1L
-        /** 是否已纳入多行同球面跟随 */
-        var sphereSynced = false
         /** 动态碰撞避让带来的俯仰角偏移（度，负 = 向上躲，正 = 向下躲）与阻尼速度 */
         var avoidPitch = 0.0
         var avoidPitchVel = 0.0
@@ -583,7 +590,6 @@ class LyricsModule : Module() {
         var vYaw = 0.0
         var vPitch = 0.0
         var reach = Double.NaN
-        var sphereSynced = false
         var preview = false
         var pushSide = 0
         var activeSlot = 0
@@ -642,8 +648,8 @@ class LyricsModule : Module() {
         val rz = b.z - ez
         val len = sqrt(rx * rx + ry * ry + rz * rz)
         if (len < 1e-4) return null
-        val effLen = if (keepsDistance()) max(len, distance.value * 0.6) else len
-        val s = 0.03 * scale.value * (distance.value / 6.5) * b.fitScale
+        val effLen = if (keepsDistance()) max(len, minDistance()) else len
+        val s = 0.03 * activeScale() * (distance.value / 6.5) * b.fitScale
         val centerPitch = Math.toDegrees(asin((-ry / len).coerceIn(-1.0, 1.0)))
         return StanzaBlockLayout.BlockAnchorBox(
             Math.toDegrees(atan2(-rx, rz)),
@@ -694,7 +700,7 @@ class LyricsModule : Module() {
         val aspect = platform.windowWidth.toDouble() / platform.windowHeight.coerceAtLeast(1)
         val hHalf = Math.toDegrees(atan(tan(Math.toRadians(vHalf)) * aspect))
         val d = distance.value.toDouble()
-        val worldScale = 0.03 * scale.value * (distance.value / 6.5)
+        val worldScale = 0.03 * activeScale() * (distance.value / 6.5)
         val maxPitchDeg = if (aboveGround.get()) min(30.0, maxPitch(d).toDouble()) else 30.0
         val placedDirect = StanzaBlockLayout.placeBlock(
             geom, worldScale, d, player.yaw, player.pitch, hHalf, vHalf,
@@ -811,10 +817,20 @@ class LyricsModule : Module() {
 
     /** 晋升前把动态避让偏移烘焙回基础位置，防止变为当前句释放避让偏移时位置瞬间跳回 */
     private fun bakeAvoidPitch(f: Floating, cx: Double, cy: Double, cz: Double) {
+        bakeAvoidPitch(f, cx, cy, cz, null)
+    }
+
+    private fun bakeAvoidPitch(f: Floating, cx: Double, cy: Double, cz: Double, floor: Double?) {
         if (abs(f.avoidPitch) > 1e-4) {
-            val rx = f.x - cx
-            val ry = f.y - cy
-            val rz = f.z - cz
+            var rx = f.x - cx
+            var ry = f.y - cy
+            var rz = f.z - cz
+            if (floor != null) {
+                val baseS = 0.03 * activeScale() * (distance.value / 6.5) * rankScale(f.rank)
+                val baseLift = rankLift(f.rank)
+                val baseFloor = max(0.0, floor - (cy + ry) + (rowBottom(f) + baseLift.coerceAtLeast(0f) + 6f) * baseS)
+                ry += baseFloor
+            }
             val len = sqrt(rx * rx + ry * ry + rz * rz)
             if (len >= 1e-4) {
                 val (nx, ny, nz) = rotatePitch(rx, ry, rz, f.avoidPitch, f.yaw)
@@ -836,11 +852,14 @@ class LyricsModule : Module() {
         val f = upcoming.removeAt(index)
         for (i in 0 until index) startFade(upcoming.removeAt(0))
         if (abs(f.avoidPitch) > 1e-4) {
+            val floor = DangoClient.platform.player?.eyeY?.minus(GROUND_MARGIN)?.takeIf { aboveGround.get() }
             if (!lastCamX.isNaN()) {
-                bakeAvoidPitch(f, lastCamX, lastCamY, lastCamZ)
+                bakeAvoidPitch(f, lastCamX, lastCamY, lastCamZ, floor)
             } else {
+                val world = DangoClient.gfx.world
                 val player = DangoClient.platform.player
-                if (player != null) bakeAvoidPitch(f, player.eyeX, player.eyeY, player.eyeZ)
+                if (world.cameraY.isFinite()) bakeAvoidPitch(f, world.cameraX, world.cameraY, world.cameraZ, floor)
+                else if (player != null) bakeAvoidPitch(f, player.eyeX, player.eyeY, player.eyeZ, floor)
                 else {
                     f.avoidPitch = 0.0
                     f.avoidPitchVel = 0.0
@@ -1060,7 +1079,7 @@ class LyricsModule : Module() {
         smooth = smoothFont.get(),
         textColor = textColor.value,
         translationColor = translationColor.value,
-        scale = scale.value,
+        scale = activeScale(),
         distance = distance.value,
         maxLines = 1,
         glow = glow.get(),
@@ -1082,7 +1101,7 @@ class LyricsModule : Module() {
         sharedPose?.let { return it }
         return LyricsAnchor(
             f.x, f.y, f.z, f.yaw, f.pitch,
-            0.03f * scale.value * (distance.value / 6.5f),
+            0.03f * activeScale() * (distance.value / 6.5f),
             f.lastWiggleFrame ?: -1L,
         )
     }
@@ -1170,6 +1189,7 @@ class LyricsModule : Module() {
         Dance.squashWidth = danceSquash.value
         Dance.stretchLength = danceStretch.value
         Dance.offsetMs = danceOffset.value
+        Dance.radius = danceRadius.value
         if (!translationColorMigrated) {
             translationColorMigrated = true
             if (translationColor.value == 0x803D66) translationColor.setValue(0xF2C6DE)
@@ -1680,11 +1700,10 @@ class LyricsModule : Module() {
         val ex = player.eyeX
         val ey = player.eyeY
         val ez = player.eyeZ
-        val drifting = fading.filter { it.fadeNanos == RETIRE_FADE_NANOS }
         val others = when {
             lyricLines() <= 1 -> emptyList()
-            preview -> listOfNotNull(active) + upcoming + drifting
-            else -> upcoming + drifting
+            preview -> listOfNotNull(active) + upcoming + fading
+            else -> upcoming + fading
         }
         var yaw: Float
         var pitch: Float
@@ -1723,40 +1742,70 @@ class LyricsModule : Module() {
         var rx = o.x - ex
         var ry = o.y - ey
         var rz = o.z - ez
-        var len = sqrt(rx * rx + ry * ry + rz * rz)
+        val len = sqrt(rx * rx + ry * ry + rz * rz)
         if (len < 1e-4) return null
-        val minD = distance.value * 0.6
+        val minD = minDistance()
         if (keepsDistance() && len < minD) {
             val k = minD / len
             rx *= k; ry *= k; rz *= k
-            len = minD
-        }
-        if (includeAvoid && abs(o.avoidPitch) > 1e-4) {
-            val (nx, ny, nz) = rotatePitch(rx, ry, rz, o.avoidPitch, o.yaw)
-            rx = nx; ry = ny; rz = nz
         }
         val rankVal = o.rank
-        val s = 0.03 * scale.value * (distance.value / 6.5) * rankScale(rankVal)
+        val s = 0.03 * activeScale() * (distance.value / 6.5) * rankScale(rankVal)
         val lift = rankLift(rankVal)
         val hwPx = rowWidth(o) / 2.0
         val tiltRad = Math.toRadians(abs(scatteredTiltDeg(o)).toDouble())
         val extraTiltPx = hwPx * sin(tiltRad)
         val topPx = halfMain(o) * cos(tiltRad) + extraTiltPx
         val bottomPx = rowBottom(o) * cos(tiltRad) + extraTiltPx
-        var effectiveRy = ry
         if (floor != null) {
-            val extraFloor = max(0.0, floor - (ey + ry) + (bottomPx + lift.coerceAtLeast(0f) + 6f) * s)
-            effectiveRy += extraFloor
+            val baseFloor = max(0.0, floor - (ey + ry) + (bottomPx + lift.coerceAtLeast(0f) + 6f) * s)
+            ry += baseFloor
         }
-        val effectiveLen = sqrt(rx * rx + effectiveRy * effectiveRy + rz * rz)
+        if (includeAvoid && abs(o.avoidPitch) > 1e-4) {
+            val (nx, ny, nz) = rotatePitch(rx, ry, rz, o.avoidPitch, o.yaw)
+            rx = nx; ry = ny; rz = nz
+        }
+        if (floor != null) {
+            val safeFloor = max(0.0, floor - (ey + ry) + (bottomPx + lift.coerceAtLeast(0f) + 6f) * s)
+            ry += safeFloor
+        }
+        val effectiveLen = sqrt(rx * rx + ry * ry + rz * rz)
         if (effectiveLen < 1e-4) return null
-        val centerPitch = Math.toDegrees(asin((-effectiveRy / effectiveLen).coerceIn(-1.0, 1.0)))
+        val centerPitch = Math.toDegrees(asin((-ry / effectiveLen).coerceIn(-1.0, 1.0)))
         return LyricBox(
             Math.toDegrees(atan2(-rx, rz)),
             Math.toDegrees(atan2(hwPx * s, effectiveLen)),
             centerPitch + Math.toDegrees(atan2((-topPx + lift) * s, effectiveLen)),
             centerPitch + Math.toDegrees(atan2((bottomPx + lift) * s, effectiveLen)),
         )
+    }
+
+    /** 计算当前位置在开启离地时，歌词底部能往下躲的最大合法俯仰角（向下为正） */
+    private fun floorMaxBottomPitch(o: Floating, ex: Double, ey: Double, ez: Double, floor: Double): Double? {
+        var rx = o.x - ex
+        var ry = o.y - ey
+        var rz = o.z - ez
+        val len = sqrt(rx * rx + ry * ry + rz * rz)
+        if (len < 1e-4) return null
+        val minD = minDistance()
+        if (keepsDistance() && len < minD) {
+            val k = minD / len
+            rx *= k; ry *= k; rz *= k
+        }
+        val rankVal = o.rank
+        val s = 0.03 * activeScale() * (distance.value / 6.5) * rankScale(rankVal)
+        val lift = rankLift(rankVal)
+        val hwPx = rowWidth(o) / 2.0
+        val tiltRad = Math.toRadians(abs(scatteredTiltDeg(o)).toDouble())
+        val extraTiltPx = hwPx * sin(tiltRad)
+        val bottomPx = rowBottom(o) * cos(tiltRad) + extraTiltPx
+        val baseFloor = max(0.0, floor - (ey + ry) + (bottomPx + lift.coerceAtLeast(0f) + 6f) * s)
+        ry += baseFloor
+        val effectiveLen = sqrt(rx * rx + ry * ry + rz * rz)
+        if (effectiveLen < 1e-4) return null
+        val minRy = floor - ey + (bottomPx + lift.coerceAtLeast(0f) + 6f) * s
+        val floorCenterPitch = Math.toDegrees(asin((-minRy / effectiveLen).coerceIn(-1.0, 1.0)))
+        return floorCenterPitch + Math.toDegrees(atan2((bottomPx + lift) * s, effectiveLen))
     }
 
     /** 两句之间隔开多少度：横向偏角按平均俯仰角余弦修正，与纵向间隔取较大者；负数 = 叠在一起 */
@@ -1775,8 +1824,9 @@ class LyricsModule : Module() {
         f: Floating, others: List<Floating>, viewYaw: Float, viewPitch: Float,
         ex: Double, ey: Double, ez: Double, d: Double, previewSlot: Int = -1,
     ): Pair<Float, Float> {
-        val boxes = others.mapNotNull { boxOf(it, ex, ey, ez) }
-        val s = 0.03 * scale.value * (distance.value / 6.5)
+        val floor = ey.minus(GROUND_MARGIN).takeIf { aboveGround.get() }
+        val boxes = others.mapNotNull { boxOf(it, ex, ey, ez, floor = floor) }
+        val s = 0.03 * activeScale() * (distance.value / 6.5)
         val hwPx = rowWidth(f) / 2.0
         val tiltRad = Math.toRadians(abs(scatteredTiltDeg(f)).toDouble())
         val extraTiltPx = hwPx * sin(tiltRad)
@@ -1784,6 +1834,8 @@ class LyricsModule : Module() {
         val up = Math.toDegrees(atan2(-(halfMain(f) * cos(tiltRad) + extraTiltPx) * s, d))
         val down = Math.toDegrees(atan2((rowBottom(f) * cos(tiltRad) + extraTiltPx) * s, d))
         val lastSide = boxes.firstOrNull()?.let { Math.signum(wrapDegrees(it.yaw - viewYaw)) } ?: 0.0
+        val leftCount = boxes.count { wrapDegrees(it.yaw - viewYaw) < -1.0 }
+        val rightCount = boxes.count { wrapDegrees(it.yaw - viewYaw) > 1.0 }
         val roleOffset = when (previewSlot) {
             -1 -> -8f
             0 -> -2f
@@ -1810,10 +1862,23 @@ class LyricsModule : Module() {
             if (aboveGround.get()) pitch = min(pitch, maxPitch(d))
             val yaw = viewYaw + offset
             val box = LyricBox(yaw.toDouble(), halfWidth, pitch + up, pitch + down)
+            val boxCenterPitch = pitch + (up + down) * 0.5
             val room = boxes.minOfOrNull { separation(box, it) } ?: PLACEMENT_ROOM
-            var score = min(room, PLACEMENT_ROOM) * 1.0
-            score -= 0.03 * abs(offset) + 0.05 * abs(pitch - clampedPreferred)
-            if (lastSide != 0.0 && Math.signum(offset.toDouble()) == -lastSide) score += 0.5
+            var score = min(room, PLACEMENT_ROOM) * 2.0
+            val minDist2D = boxes.minOfOrNull {
+                val otherPitch = (it.top + it.bottom) * 0.5
+                val cosPitch = cos(Math.toRadians((boxCenterPitch + otherPitch) * 0.5)).coerceAtLeast(0.2)
+                hypot(wrapDegrees(yaw.toDouble() - it.yaw) * cosPitch, (boxCenterPitch - otherPitch) * 1.15)
+            } ?: 26.0
+            score += min(minDist2D, 26.0) * 0.35
+            val minYawGap = boxes.minOfOrNull { abs(wrapDegrees(yaw.toDouble() - it.yaw)) } ?: 24.0
+            score += min(minYawGap, 24.0) * 0.25
+            score -= 0.006 * abs(offset) + 0.015 * abs(pitch - clampedPreferred)
+            if (leftCount != rightCount) {
+                if ((leftCount > rightCount && offset > 0f) || (rightCount > leftCount && offset < 0f)) score += 2.2
+            } else if (lastSide != 0.0 && Math.signum(offset.toDouble()) == -lastSide) {
+                score += 0.8
+            }
             score += jitter
             if (score > bestScore) {
                 bestScore = score
@@ -1825,15 +1890,15 @@ class LyricsModule : Module() {
         repeat(PLACEMENT_TRIES) {
             val offset = (random.nextFloat() * 2f - 1f) * yawRange
             val pitch = viewPitch + PLACEMENT_PITCH_MIN + random.nextFloat() * (PLACEMENT_PITCH_MAX - PLACEMENT_PITCH_MIN)
-            eval(offset, pitch, random.nextDouble() * 0.3)
+            eval(offset, pitch, random.nextDouble() * 1.2)
         }
-        // 确定性 3×5 兜底网格：避免高密度多行时全靠随机采样错过空隙
+        // 确定性 5×4 兜底网格：避免高密度多行时全靠随机采样错过左右空隙
         val pLow = (viewPitch + PLACEMENT_PITCH_MIN).coerceIn(-60f, 30f)
         val pHigh = (viewPitch + PLACEMENT_PITCH_MAX).coerceIn(-60f, 30f)
-        for (gx in -1..1) {
-            val offset = gx * 0.65f * yawRange
-            for (gy in 0..4) {
-                val pitch = pLow + (pHigh - pLow) * (gy / 4f)
+        for (gx in -2..2) {
+            val offset = gx * 0.45f * yawRange
+            for (gy in 0..3) {
+                val pitch = pLow + (pHigh - pLow) * (gy / 3f)
                 eval(offset, pitch, 0.0)
             }
         }
@@ -2252,14 +2317,17 @@ class LyricsModule : Module() {
         return v
     }
 
+    private fun minDistance(): Double = distance.value * if (lyricLines() > 1) 0.8 else 0.6
+
+    private fun maxDistance(): Double = distance.value * if (lyricLines() > 1) 1.5 else 2.0
+
     /**
-     * 统一同步镜头位置：多行模式先把所有漂浮歌词保持在同距球面上，再对当前句做视口拉回，避免相机位移被重复累加。
+     * 统一同步镜头位置：在开启「保持在屏幕内」时维护距离区间缓冲与视角边缘拉回。
      */
     private fun updateCameraAndScreen(view: ViewAngles, validView: Boolean) {
         val platform = DangoClient.platform
         if (platform.player == null) return
-        val multi = lyricLines() > 1
-        if (!multi && !staysOnScreen()) {
+        if (!staysOnScreen()) {
             lastCamX = Double.NaN
             return
         }
@@ -2267,59 +2335,16 @@ class LyricsModule : Module() {
         val camX = world.cameraX
         val camY = world.cameraY
         val camZ = world.cameraZ
-        if (multi) syncMultiLineSphere(camX, camY, camZ)
-        if (validView && staysOnScreen()) keepOnScreen(view, camX, camY, camZ, trackCarry = !multi)
+        if (validView) keepOnScreen(view, camX, camY, camZ)
         lastCamX = camX
         lastCamY = camY
         lastCamZ = camZ
     }
 
-    /** 多行同球面共距：围绕当前镜头维持统一半径，消除走路/飞行时的"一前一后"景深错位，同时保留转头时的 3D 方向分布 */
-    private fun syncMultiLineSphere(camX: Double, camY: Double, camZ: Double) {
-        val d = distance.value.toDouble()
-        val hasPrev = !lastCamX.isNaN()
-        fun sync(f: Floating) {
-            val refX = if (f.sphereSynced && hasPrev) lastCamX else camX
-            val refY = if (f.sphereSynced && hasPrev) lastCamY else camY
-            val refZ = if (f.sphereSynced && hasPrev) lastCamZ else camZ
-            f.sphereSynced = true
-            val rx = f.x - refX
-            val ry = f.y - refY
-            val rz = f.z - refZ
-            val len = sqrt(rx * rx + ry * ry + rz * rz)
-            if (len < 1e-4) return
-            val k = d / len
-            f.x = camX + rx * k
-            f.y = camY + ry * k
-            f.z = camZ + rz * k
-        }
-        active?.let(::sync)
-        upcoming.forEach(::sync)
-        fading.forEach(::sync)
-        fun syncBlock(b: StanzaBlock) {
-            val refX = if (b.sphereSynced && hasPrev) lastCamX else camX
-            val refY = if (b.sphereSynced && hasPrev) lastCamY else camY
-            val refZ = if (b.sphereSynced && hasPrev) lastCamZ else camZ
-            b.sphereSynced = true
-            val rx = b.x - refX
-            val ry = b.y - refY
-            val rz = b.z - refZ
-            val len = sqrt(rx * rx + ry * ry + rz * rz)
-            if (len < 1e-4) return
-            val k = d / len
-            b.x = camX + rx * k
-            b.y = camY + ry * k
-            b.z = camZ + rz * k
-        }
-        activeBlock?.let(::syncBlock)
-        upcomingBlock?.let(::syncBlock)
-        fadingBlocks.forEach(::syncBlock)
-    }
-
     /**
      * "Stay on screen"：歌词（连同字的宽度）超出视野时，沿着离视线最近的方向滑回屏幕边上。
      */
-    private fun keepOnScreen(view: ViewAngles, camX: Double, camY: Double, camZ: Double, trackCarry: Boolean) {
+    private fun keepOnScreen(view: ViewAngles, camX: Double, camY: Double, camZ: Double) {
         val now = System.nanoTime()
         val dt = if (keepNanos == 0L) 0.016 else ((now - keepNanos) / 1e9).coerceIn(0.0, 0.1)
         keepNanos = now
@@ -2328,7 +2353,7 @@ class LyricsModule : Module() {
         var carryX = 0.0
         var carryY = 0.0
         var carryZ = 0.0
-        if (trackCarry && !lastCamX.isNaN() && dt > 0.0) {
+        if (!lastCamX.isNaN() && dt > 0.0) {
             val mx = camX - lastCamX
             val my = camY - lastCamY
             val mz = camZ - lastCamZ
@@ -2341,13 +2366,13 @@ class LyricsModule : Module() {
                 carryZ = mz * carry
             }
         }
-        val maxDist = distance.value * 2.0
-        val minD = distance.value * 0.6
+        val maxDist = maxDistance()
+        val minD = minDistance()
 
         val vHalf = platform.fov / 2.0
         val aspect = platform.windowWidth.toDouble() / platform.windowHeight.coerceAtLeast(1)
         val hHalf = Math.toDegrees(atan(tan(Math.toRadians(vHalf)) * aspect))
-        val s = 0.03 * scale.value * (distance.value / 6.5)
+        val s = 0.03 * activeScale() * (distance.value / 6.5)
 
         fun follow(f: Floating, spring: Boolean) {
             f.x += carryX
@@ -2369,7 +2394,7 @@ class LyricsModule : Module() {
             if (!spring) return
 
             val drawnLen = max(len, minD)
-            if (drawnLen > len) {
+            if (keepsDistance() && drawnLen > len) {
                 val k = drawnLen / len
                 val px = rx * k
                 val py = ry * k
@@ -2433,48 +2458,71 @@ class LyricsModule : Module() {
         upcoming.forEach { follow(it, true) }
 
         fun followBlock(b: StanzaBlock) {
+            b.x += carryX
+            b.y += carryY
+            b.z += carryZ
             var rx = b.x - camX
             var ry = b.y - camY
             var rz = b.z - camZ
-            val len = sqrt(rx * rx + ry * ry + rz * rz)
-            if (len >= 1e-4) {
-                val drawnLen = max(len, minD)
-                val bs = s * b.fitScale
-                val halfW = Math.toDegrees(atan2(b.geometry.halfWidth * bs, drawnLen))
-                val halfH = Math.toDegrees(atan2(max(-b.geometry.top, b.geometry.bottom) * bs, drawnLen))
-                val hLim = max(hHalf * 0.2, hHalf - halfW - 2.0)
-                val vLim = max(vHalf * 0.2, vHalf - halfH - 2.0)
-                val curYaw = Math.toDegrees(atan2(-rx, rz))
-                val curPitch = Math.toDegrees(asin((-ry / len).coerceIn(-1.0, 1.0)))
-                val dYaw = wrapDegrees(curYaw - view.yaw)
-                val dPitch = curPitch - view.pitch
-                val eYaw = dYaw - dYaw.coerceIn(-hLim, hLim)
-                val ePitch = dPitch - dPitch.coerceIn(-vLim, vLim)
-                if (eYaw == 0.0 && ePitch == 0.0 && abs(b.vYaw) < 0.05 && abs(b.vPitch) < 0.05) {
-                    b.vYaw = 0.0
-                    b.vPitch = 0.0
-                } else {
-                    var moveYaw = 0.0
-                    var movePitch = 0.0
-                    var left = dt
-                    while (left > 1e-6) {
-                        val h = min(left, 1.0 / 240.0)
-                        left -= h
-                        b.vYaw += (-SPRING * SPRING * (eYaw - moveYaw) - 2.0 * SPRING * b.vYaw) * h
-                        b.vPitch += (-SPRING * SPRING * (ePitch - movePitch) - 2.0 * SPRING * b.vPitch) * h
-                        moveYaw += b.vYaw * h
-                        movePitch += b.vPitch * h
-                    }
-                    val newYaw = curYaw + moveYaw
-                    val newPitch = (curPitch + movePitch).coerceIn(-89.0, 89.0)
-                    val yr = Math.toRadians(newYaw)
-                    val pr = Math.toRadians(newPitch)
-                    b.x = camX - sin(yr) * cos(pr) * len
-                    b.y = camY - sin(pr) * len
-                    b.z = camZ + cos(yr) * cos(pr) * len
-                    b.yaw = (b.yaw + wrapDegrees(newYaw - curYaw)).toFloat()
-                    b.pitch = (b.pitch + (newPitch - curPitch)).toFloat().coerceIn(-90f, 90f)
+            var len = sqrt(rx * rx + ry * ry + rz * rz)
+            if (len < 1e-4) return
+            if (len > maxDist) {
+                val k = maxDist / len
+                rx *= k; ry *= k; rz *= k
+                len = maxDist
+                b.x = camX + rx
+                b.y = camY + ry
+                b.z = camZ + rz
+            }
+            val drawnLen = max(len, minD)
+            if (keepsDistance() && drawnLen > len) {
+                val k = drawnLen / len
+                val px = rx * k
+                val py = ry * k
+                val pz = rz * k
+                if (platform.clearFraction(camX, camY, camZ, camX + px, camY + py, camZ + pz) >= 1.0) {
+                    rx = px; ry = py; rz = pz
+                    len = drawnLen
+                    b.x = camX + rx
+                    b.y = camY + ry
+                    b.z = camZ + rz
                 }
+            }
+            val bs = s * b.fitScale
+            val halfW = Math.toDegrees(atan2(b.geometry.halfWidth * bs, drawnLen))
+            val halfH = Math.toDegrees(atan2(max(-b.geometry.top, b.geometry.bottom) * bs, drawnLen))
+            val hLim = max(hHalf * 0.2, hHalf - halfW - 2.0)
+            val vLim = max(vHalf * 0.2, vHalf - halfH - 2.0)
+            val curYaw = Math.toDegrees(atan2(-rx, rz))
+            val curPitch = Math.toDegrees(asin((-ry / len).coerceIn(-1.0, 1.0)))
+            val dYaw = wrapDegrees(curYaw - view.yaw)
+            val dPitch = curPitch - view.pitch
+            val eYaw = dYaw - dYaw.coerceIn(-hLim, hLim)
+            val ePitch = dPitch - dPitch.coerceIn(-vLim, vLim)
+            if (eYaw == 0.0 && ePitch == 0.0 && abs(b.vYaw) < 0.05 && abs(b.vPitch) < 0.05) {
+                b.vYaw = 0.0
+                b.vPitch = 0.0
+            } else {
+                var moveYaw = 0.0
+                var movePitch = 0.0
+                var left = dt
+                while (left > 1e-6) {
+                    val h = min(left, 1.0 / 240.0)
+                    left -= h
+                    b.vYaw += (-SPRING * SPRING * (eYaw - moveYaw) - 2.0 * SPRING * b.vYaw) * h
+                    b.vPitch += (-SPRING * SPRING * (ePitch - movePitch) - 2.0 * SPRING * b.vPitch) * h
+                    moveYaw += b.vYaw * h
+                    movePitch += b.vPitch * h
+                }
+                val newYaw = curYaw + moveYaw
+                val newPitch = (curPitch + movePitch).coerceIn(-89.0, 89.0)
+                val yr = Math.toRadians(newYaw)
+                val pr = Math.toRadians(newPitch)
+                b.x = camX - sin(yr) * cos(pr) * len
+                b.y = camY - sin(pr) * len
+                b.z = camZ + cos(yr) * cos(pr) * len
+                b.yaw = (b.yaw + wrapDegrees(newYaw - curYaw)).toFloat()
+                b.pitch = (b.pitch + (newPitch - curPitch)).toFloat().coerceIn(-90f, 90f)
             }
         }
         activeBlock?.let(::followBlock)
@@ -2609,6 +2657,8 @@ class LyricsModule : Module() {
             return
         }
         val vHalf = platform.fov / 2.0
+        val aspect = platform.windowWidth.toDouble() / platform.windowHeight.coerceAtLeast(1)
+        val hHalf = Math.toDegrees(atan(tan(Math.toRadians(vHalf)) * aspect))
         val d = distance.value.toDouble()
         val minPitch = max(-75.0, view.pitch - vHalf + 2.0)
         val maxPitch = min(if (aboveGround.get()) maxPitch(d).toDouble() else 65.0, view.pitch + vHalf - 2.0)
@@ -2625,7 +2675,56 @@ class LyricsModule : Module() {
         for (i in fading.indices.reversed()) others += (fading[i] to true)
 
         for ((f, preferUp) in others) {
-            val base = boxOf(f, cx, cy, cz, includeAvoid = false, floor = floor) ?: continue
+            var base = boxOf(f, cx, cy, cz, includeAvoid = false, floor = floor) ?: continue
+            if (!preferUp && staysOnScreen() && placed.isNotEmpty()) {
+                val baseCenterPitch = (base.top + base.bottom) * 0.5
+                val blocking = placed.filter { a ->
+                    val avgPitch = ((a.top + a.bottom) * 0.5 + baseCenterPitch) * 0.5
+                    val cosPitch = cos(Math.toRadians(avgPitch)).coerceAtLeast(0.2)
+                    val horizGap = abs(wrapDegrees(a.yaw - base.yaw)) * cosPitch - (a.halfWidth + base.halfWidth)
+                    horizGap < COLLISION_PAD_X && base.bottom > a.top - COLLISION_PAD_Y && base.top < a.bottom + COLLISION_PAD_Y
+                }
+                if (blocking.isNotEmpty()) {
+                    val hLim = max(hHalf * 0.2, hHalf - base.halfWidth - 2.0)
+                    val cosSelf = cos(Math.toRadians(baseCenterPitch)).coerceAtLeast(0.2)
+                    val candidates = ArrayList<Double>(blocking.size * 2)
+                    for (a in blocking) {
+                        val avgPitch = ((a.top + a.bottom) * 0.5 + baseCenterPitch) * 0.5
+                        val cosPitch = cos(Math.toRadians(avgPitch)).coerceAtLeast(0.2)
+                        val reqYaw = (a.halfWidth + base.halfWidth + COLLISION_PAD_X + 3.0) / cosPitch
+                        candidates += a.yaw + reqYaw
+                        candidates += a.yaw - reqYaw
+                    }
+                    val validTarget = candidates.filter { cand ->
+                        abs(wrapDegrees(cand - view.yaw)) <= hLim &&
+                            placed.none { p ->
+                                val avgPitch = ((p.top + p.bottom) * 0.5 + baseCenterPitch) * 0.5
+                                val cosPitch = cos(Math.toRadians(avgPitch)).coerceAtLeast(0.2)
+                                val horizGap = abs(wrapDegrees(p.yaw - cand)) * cosPitch - (p.halfWidth + base.halfWidth)
+                                horizGap < COLLISION_PAD_X && base.bottom > p.top - COLLISION_PAD_Y && base.top < p.bottom + COLLISION_PAD_Y
+                            }
+                    }.minByOrNull { cand ->
+                        val moveDist = abs(wrapDegrees(cand - base.yaw)) * cosSelf
+                        val centerBias = if (moveDist < 1.5) abs(wrapDegrees(cand - view.yaw)) * 0.05 else 0.0
+                        moveDist + centerBias
+                    }
+                    if (validTarget != null) {
+                        val delta = wrapDegrees(validTarget - base.yaw)
+                        val maxStep = 90.0 * dt
+                        val move = (delta * (1.0 - exp(-10.0 * dt))).coerceIn(-maxStep, maxStep)
+                        if (abs(move) > 1e-4) {
+                            val angle = Math.toRadians(move)
+                            val x = f.x - cx
+                            val z = f.z - cz
+                            f.x = cx + x * cos(angle) - z * sin(angle)
+                            f.z = cz + x * sin(angle) + z * cos(angle)
+                            f.yaw = (f.yaw + move).toFloat()
+                            if (f.vYaw * move < 0.0) f.vYaw = 0.0
+                            base = boxOf(f, cx, cy, cz, includeAvoid = false, floor = floor) ?: continue
+                        }
+                    }
+                }
+            }
             val blockers = ArrayList<Pair<Double, Double>>(placed.size)
             for (a in placed) {
                 val avgPitch = ((a.top + a.bottom) * 0.5 + (base.top + base.bottom) * 0.5) * 0.5
@@ -2635,8 +2734,10 @@ class LyricsModule : Module() {
                     blockers += (a.top - COLLISION_PAD_Y) to (a.bottom + COLLISION_PAD_Y)
                 }
             }
+            val floorLimit = if (floor != null) floorMaxBottomPitch(f, cx, cy, cz, floor) else null
+            val effectiveMaxPitch = if (floorLimit != null) min(maxPitch, floorLimit) else maxPitch
             val (targetAvoid, dir) = solveAvoidPitch(
-                base.top, base.bottom, blockers, minPitch, maxPitch, preferUp, f.avoidDir,
+                base.top, base.bottom, blockers, minPitch, effectiveMaxPitch, preferUp, f.avoidDir,
             )
             f.avoidDir = dir
             stepAvoidPitch(f, targetAvoid, dt)
@@ -2687,8 +2788,8 @@ class LyricsModule : Module() {
         val cx = world.cameraX
         val cy = world.cameraY
         val cz = world.cameraZ
-        val s = 0.03 * scale.value * (distance.value / 6.5)
-        val minD = distance.value * 0.6
+        val s = 0.03 * activeScale() * (distance.value / 6.5)
+        val minD = minDistance()
         for (f in targets) {
             var rx = f.x - cx
             var ry = f.y - cy
@@ -2778,10 +2879,15 @@ class LyricsModule : Module() {
         var ry = f.y - world.cameraY
         var rz = f.z - world.cameraZ
         val len = sqrt(rx * rx + ry * ry + rz * rz)
-        val minD = distance.value * 0.6
+        val minD = minDistance()
         if (keepsDistance() && len in 1e-4..minD) {
             val k = minD / len
             rx *= k; ry *= k; rz *= k
+        }
+        val baseS = 0.03f * activeScale() * (distance.value / 6.5f) * scaleMul
+        if (floor != null) {
+            val baseFloor = max(0.0, floor - (world.cameraY + ry) + (rowBottom(f) + slide.coerceAtLeast(0f) + 6f) * baseS)
+            ry += baseFloor
         }
         if (abs(f.avoidPitch) > 1e-4) {
             val (nx, ny, nz) = rotatePitch(rx, ry, rz, f.avoidPitch, f.yaw)
@@ -2791,7 +2897,7 @@ class LyricsModule : Module() {
         // Pull forward along the same ray and reduce world-space size proportionally.
         val reach = f.reach.takeUnless { it.isNaN() } ?: 1.0
         rx *= reach; ry *= reach; rz *= reach
-        val s = 0.03f * scale.value * (distance.value / 6.5f) * reach.toFloat() * scaleMul
+        val s = baseS * reach.toFloat()
         val lift = if (floor == null) 0.0 else
             max(0.0, floor - (world.cameraY + ry) + (rowBottom(f) + slide.coerceAtLeast(0f) + 6f) * s)
         val horizontal = sqrt(rx * rx + rz * rz)
@@ -2857,14 +2963,14 @@ class LyricsModule : Module() {
         var ry = b.y - world.cameraY
         var rz = b.z - world.cameraZ
         val len = sqrt(rx * rx + ry * ry + rz * rz)
-        val minD = distance.value * 0.6
+        val minD = minDistance()
         if (keepsDistance() && len in 1e-4..minD) {
             val k = minD / len
             rx *= k; ry *= k; rz *= k
         }
         val reach = b.reach.takeUnless { it.isNaN() } ?: 1.0
         rx *= reach; ry *= reach; rz *= reach
-        val s = 0.03f * scale.value * (distance.value / 6.5f) * reach.toFloat() * b.fitScale
+        val s = 0.03f * activeScale() * (distance.value / 6.5f) * reach.toFloat() * b.fitScale
         val lift = if (floor == null) 0.0 else
             max(0.0, floor - (world.cameraY + ry) + (b.geometry.bottom + slideY.coerceAtLeast(0f) + 6f) * s)
         val horizontal = sqrt(rx * rx + rz * rz)

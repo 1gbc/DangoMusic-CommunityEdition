@@ -997,3 +997,14 @@ Hold the HUD Mouse key (default Left Alt) to hover, scroll, and click any lyric 
 Unlock position and hold the HUD Mouse key (default Left Alt) to drag the Island	解锁位置后按住 HUD 鼠标键（默认左 Alt）即可自由拖动灵动岛
 Hold the HUD Mouse key (default Left Alt) to reorder queue, play early, or remove tracks	按住 HUD 鼠标键（默认左 Alt）可拖动点歌排序、提前播放或删歌
 Click any numeric slider value to type an exact number · Press Ctrl+F to search settings	单击任意滑条右侧数字可直接键盘输入精确数值 · 按 Ctrl+F 跨页搜索设置
+Paused / background volume	ESC 或后台时音量
+Playback volume when singleplayer is paused with Esc or the game is in the background (0% mutes)	单机按 Esc 暂停游戏或游戏退到后台时的播放音量（0% 为静音）
+Auto-pause	自动暂停
+Auto-pause is on; turn it off to adjust paused/background volume instead	按 Esc 暂停游戏或切后台时自动暂停播放，回来自动继续（关闭后可单独调音量）
+Dance radius	跳舞范围
+Only creatures within this distance of you dance to the beat (blocks)	只让以你为中心、该半径内的生物跟着节奏跳舞（单击数字可输入 1–4096）
+%s blocks	%s 格
+Multi-line scale	多行大小
+Lyrics size when showing 2–4 lines at once	同时显示 2–4 句时的 3D 歌词字号（与单行大小各自独立）
+3D lyrics · Multi-line	3D 歌词 · 多行设置
+Layout, tilt and fade behavior	多行排版、倾角与唱完淡出

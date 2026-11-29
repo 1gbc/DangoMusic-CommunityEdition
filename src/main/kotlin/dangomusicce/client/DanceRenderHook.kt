@@ -3,6 +3,7 @@ package dangomusicce.client
 import cpw.mods.fml.common.eventhandler.EventPriority
 import cpw.mods.fml.common.eventhandler.SubscribeEvent
 import dangomusicce.music.Dance
+import net.minecraft.client.Minecraft
 import net.minecraft.entity.EntityLivingBase
 import net.minecraftforge.client.event.RenderLivingEvent
 import net.minecraftforge.client.event.RenderWorldLastEvent
@@ -28,6 +29,11 @@ internal object DanceRenderHook {
         val pose = Dance.pose() ?: return
         // 物品栏里的玩家预览等界面渲染在原点画：不让它跟着弹
         if (e.x == 0.0 && e.y == 0.0 && e.z == 0.0) return
+        val player = Minecraft.getMinecraft().thePlayer
+        if (player != null) {
+            val r = Dance.radius.toDouble()
+            if (e.entity.getDistanceSqToEntity(player) > r * r) return
+        }
         if (!pushed.add(e.entity)) return
         if (baseDepth < 0) baseDepth = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH)
         val stretch = pose[1].coerceIn(0.2f, 3f)

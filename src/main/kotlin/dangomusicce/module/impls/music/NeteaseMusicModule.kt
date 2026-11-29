@@ -189,6 +189,12 @@ class NeteaseMusicModule : Module() {
     @ModuleValue("Playback fades", "Brief fades when switching, pausing or resuming songs")
     private val playbackFades = BooleanValue(true)
 
+    @ModuleValue("Paused / background volume", "Playback volume when singleplayer is paused with Esc or the game is in the background (0% mutes)")
+    private val inactiveVolume = FloatValue(0f, 1f, 0f, 2)
+
+    @ModuleValue("Auto-pause on Esc / background", "Pause playback when singleplayer is paused with Esc or the game goes to the background, and resume on return")
+    internal val inactiveAutoPause = BooleanValue(true)
+
     @ModuleValue("Apple Music sidebar style", "Choose between blue icons with flowing cover colors and red icons with dark glass. Also applies to NetEase in Apple style.")
     private val appleSidebarStyle = IntValue(0, 1, 0)
 
@@ -309,9 +315,15 @@ class NeteaseMusicModule : Module() {
     }
 
     override fun onDisable() {
+        autoPausedByInactive = false
+        wasPlaybackDucked = false
+        MusicPlayer.outputVolumeScale = 1f
         // 关掉音乐模块不算“主动停止”：保留续播记录，重新打开后下次启动还能恢复
         ClientMusic.control { MusicPlayer.stop(clearResume = false) }
     }
+
+    private var autoPausedByInactive = false
+    private var wasPlaybackDucked = false
 
     /** 本次启动是否已经尝试过续播（模块关了再开不重复恢复） */
     private var restoreAttempted = false
@@ -490,6 +502,44 @@ class NeteaseMusicModule : Module() {
         // 歌词模块一直开着（显示与否由 3D lyrics 控制）；等配置读回之后再检查
         if (++tickCount > 5) lyrics()?.let { if (!it.enabled) it.enabled = true }
         MusicPlayer.volume = volume.value
+        val ducked = DangoMusic.instance.platform.playbackDucked
+        if (inactiveAutoPause.get()) {
+            if (ducked && !wasPlaybackDucked) {
+                if (PlaybackView.localPresent() && MusicPlayer.state == MusicPlayer.State.PLAYING) {
+                    autoPausedByInactive = true
+                    ClientMusic.control {
+                        if (MusicPlayer.state == MusicPlayer.State.PLAYING) MusicPlayer.togglePause()
+                    }
+                }
+            } else if (!ducked && wasPlaybackDucked) {
+                if (autoPausedByInactive) {
+                    autoPausedByInactive = false
+                    if (PlaybackView.localPresent() && MusicPlayer.state == MusicPlayer.State.PAUSED) {
+                        ClientMusic.control {
+                            if (MusicPlayer.state == MusicPlayer.State.PAUSED) MusicPlayer.togglePause()
+                        }
+                    }
+                }
+            } else if (ducked && autoPausedByInactive && MusicPlayer.state == MusicPlayer.State.STOPPED) {
+                autoPausedByInactive = false
+            }
+            val targetDuck = if (ducked && PlaybackView.remoteActive()) inactiveVolume.value else 1f
+            val curDuck = MusicPlayer.outputVolumeScale
+            MusicPlayer.outputVolumeScale = if (kotlin.math.abs(curDuck - targetDuck) < 0.005f) targetDuck else curDuck + (targetDuck - curDuck) * 0.4f
+        } else {
+            if (autoPausedByInactive) {
+                autoPausedByInactive = false
+                if (PlaybackView.localPresent() && MusicPlayer.state == MusicPlayer.State.PAUSED) {
+                    ClientMusic.control {
+                        if (MusicPlayer.state == MusicPlayer.State.PAUSED) MusicPlayer.togglePause()
+                    }
+                }
+            }
+            val targetDuck = if (ducked) inactiveVolume.value else 1f
+            val curDuck = MusicPlayer.outputVolumeScale
+            MusicPlayer.outputVolumeScale = if (kotlin.math.abs(curDuck - targetDuck) < 0.005f) targetDuck else curDuck + (targetDuck - curDuck) * 0.4f
+        }
+        wasPlaybackDucked = ducked
         dangomusicce.music.AppleWebPlayer.tick()
         val appleAuthorized = MusicSources.selected == MusicSource.APPLE && dangomusicce.music.AppleWebPlayer.authorized
         if (appleAuthorized != appleWasAuthorized) {

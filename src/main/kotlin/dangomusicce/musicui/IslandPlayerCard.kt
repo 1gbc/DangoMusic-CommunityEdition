@@ -7,6 +7,8 @@ import dangomusicce.lyrics.LyricLine
 import dangomusicce.module.impls.music.LyricsModule
 import dangomusicce.music.CoverCache
 import dangomusicce.music.MusicPlayer
+import dangomusicce.music.MusicSource
+import dangomusicce.music.NeteaseApi
 import dangomusicce.music.PlaybackView
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.ShapeStyle
@@ -18,7 +20,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 internal class IslandPlayerCard {
-    private enum class Control { PREVIOUS, PLAY_PAUSE, NEXT, VOLUME, PROGRESS, LOCK, VOLUME_SLIDER }
+    private enum class Control { PREVIOUS, PLAY_PAUSE, NEXT, VOLUME, HEART, PROGRESS, LOCK, VOLUME_SLIDER }
 
     private class Layout(val card: LayoutBounds, val expansion: Float, viewportHeight: Float) {
         private fun between(compact: Float, full: Float) = compact + (full - compact) * expansion
@@ -43,7 +45,9 @@ internal class IslandPlayerCard {
         val progressHit = progress.expand(0f, 5f)
         val lock = LayoutBounds(card.right - 32f, card.y + 3f, 23f, 20f)
         private val controlsX = progress.x + (progress.width - BUTTON_SIZE * 4) / 2f
-        fun button(control: Control) = LayoutBounds(controlsX + control.ordinal * BUTTON_SIZE, card.y + 68f, BUTTON_SIZE, BUTTON_SIZE)
+        val heart = LayoutBounds(textX - 4f, card.y + 68f, BUTTON_SIZE, BUTTON_SIZE)
+        fun button(control: Control) = if (control == Control.HEART) heart
+            else LayoutBounds(controlsX + control.ordinal * BUTTON_SIZE, card.y + 68f, BUTTON_SIZE, BUTTON_SIZE)
         private val volume = button(Control.VOLUME)
         val popup = LayoutBounds(
             (volume.x - 55f).coerceIn(card.x, card.right - 126f),
@@ -55,13 +59,14 @@ internal class IslandPlayerCard {
         val volumeBridge = LayoutBounds(popup.x, minOf(popup.y, volume.y), popup.width,
             maxOf(popup.bottom, volume.bottom) - minOf(popup.y, volume.y))
 
-        fun controlAt(x: Float, y: Float, volumeOpen: Boolean): Control? {
+        fun controlAt(x: Float, y: Float, volumeOpen: Boolean, showHeart: Boolean): Control? {
             if (expansion < 0.94f) return null
             if (volumeOpen && mute.has(x, y)) return Control.VOLUME
             if (volumeOpen && volumeTrack.expand(4f, 9f).has(x, y)) return Control.VOLUME_SLIDER
             if (!card.has(x, y)) return null
             if (lock.has(x, y)) return Control.LOCK
             if (progressHit.has(x, y)) return Control.PROGRESS
+            if (showHeart && heart.has(x, y)) return Control.HEART
             return buttons.firstOrNull { button(it).has(x, y) }
         }
     }
@@ -70,10 +75,10 @@ internal class IslandPlayerCard {
         fun matches(snap: PlaybackView.Snapshot) = snap.track?.key == key && snap.remote == remote
     }
 
-    private data class Frame(val layout: Layout, val scale: Float, val track: Track) {
+    private data class Frame(val layout: Layout, val scale: Float, val track: Track, val showHeart: Boolean) {
         fun contains(x: Int, y: Int, volumeOpen: Boolean) = layout.card.has(x / scale, y / scale) ||
             volumeOpen && layout.volumeBridge.has(x / scale, y / scale)
-        fun target(x: Int, y: Int, volumeOpen: Boolean) = layout.controlAt(x / scale, y / scale, volumeOpen)
+        fun target(x: Int, y: Int, volumeOpen: Boolean) = layout.controlAt(x / scale, y / scale, volumeOpen, showHeart)
         fun volumeAt(x: Int) = (x / scale - layout.volumeTrack.x) / layout.volumeTrack.width
         fun fraction(x: Int) = ((x / scale - layout.progress.x) / layout.progress.width).coerceIn(0f, 1f)
     }
@@ -87,6 +92,8 @@ internal class IslandPlayerCard {
     private var press: Press? = null
     private val buttonHover = FloatArray(buttons.size)
     private val buttonDepth = FloatArray(buttons.size)
+    private val heartHover = Spring(300f, 26f)
+    private var heartDepth = 0f
     private val speaker = PlayerIcons.VolumeSpeaker()
     private var lastVolume = MusicPlayer.DEFAULT_VOLUME
     private var track: Track? = null
@@ -112,6 +119,9 @@ internal class IslandPlayerCard {
         volumeOpen = false
         buttonHover.fill(0f)
         buttonDepth.fill(0f)
+        heartHover.x = 0f
+        heartHover.v = 0f
+        heartDepth = 0f
     }
 
     fun hide() {
@@ -182,6 +192,10 @@ internal class IslandPlayerCard {
                 applyVolume(if (volume > 0f) 0f else lastVolume)
                 return
             }
+            if (active.control == Control.HEART) {
+                snap.track?.let { Library.toggleLike(it) }
+                return
+            }
             ClientMusic.control {
                 val latest = PlaybackView.snapshot()
                 if (active.track.matches(latest) && enabled(active.control, latest)) {
@@ -224,7 +238,8 @@ internal class IslandPlayerCard {
         val details = ((expansion - DETAILS_START) / (1f - DETAILS_START)).coerceIn(0f, 1f)
         val controls = ((expansion - 0.90f) / 0.09f).coerceIn(0f, 1f)
         val identity = Track(song.key, snap.remote)
-        frame = if (interactive) Frame(layout, scale, identity) else null
+        val showHeart = hasHeart(snap)
+        frame = if (interactive) Frame(layout, scale, identity, showHeart) else null
         if (!interactive || press?.track != identity) press = null
         val changed = track != identity
         val fraction = if (snap.durationMs <= 0L) 0f else
@@ -340,6 +355,28 @@ internal class IslandPlayerCard {
 
     private fun drawControls(ctx: GuiCanvas, layout: Layout, snap: PlaybackView.Snapshot, dt: Float) {
         val hover = pointer?.let { frame?.target(it.x.toInt(), it.y.toInt(), volumeOpen) }
+        val song = snap.track
+        if (song != null && hasHeart(snap)) {
+            val canLike = NeteaseApi.loggedIn
+            if (canLike) Library.ensureLiked()
+            val liked = canLike && NeteaseApi.isLiked(song.id)
+            val isHovered = canLike && hover == Control.HEART
+            heartHover.step(if (isHovered) 1f else 0f, dt.coerceIn(0f, 0.05f))
+            val hoverVal = heartHover.x.coerceIn(0f, 1f)
+            heartDepth = approach(heartDepth, if (press?.control == Control.HEART && isHovered) 1f else 0f, dt, 31f)
+            val hit = layout.heart
+            val hx = hit.x + hit.width / 2f
+            val hy = hit.y + hit.height / 2f
+            val color = when {
+                liked -> RED
+                canLike -> Theme.TEXT_SECONDARY
+                else -> Theme.TEXT_TERTIARY
+            }
+            val size = 14f * (1f + 0.12f * hoverVal) * (1f - 0.13f * heartDepth)
+            val outline = if (isHovered) PlayerIcons.heartBoldOutline else PlayerIcons.heartOutline
+            if (liked) PlayerIcons.draw(ctx, PlayerIcons.heart, hx, hy, size, color)
+            if (!liked || isHovered) PlayerIcons.draw(ctx, outline, hx, hy, size, color)
+        }
         for (control in buttons) {
             val i = control.ordinal
             val hit = layout.button(control)
@@ -382,9 +419,13 @@ internal class IslandPlayerCard {
         private fun approach(value: Float, target: Float, dt: Float, rate: Float) =
             value + (target - value) * (1f - exp(-rate * dt))
 
+        private fun hasHeart(snap: PlaybackView.Snapshot): Boolean =
+            snap.track?.source == MusicSource.NETEASE && !snap.remote
+
         private fun enabled(control: Control, snap: PlaybackView.Snapshot): Boolean = when (control) {
             Control.PREVIOUS, Control.NEXT -> !snap.remote
             Control.PROGRESS -> !snap.remote && !snap.loading && snap.durationMs > 0L
+            Control.HEART -> hasHeart(snap) && NeteaseApi.loggedIn
             else -> true
         }
 

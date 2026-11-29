@@ -31,6 +31,7 @@ import net.minecraft.util.Vec3
 import net.minecraftforge.common.MinecraftForge
 import org.lwjgl.input.Keyboard
 import org.lwjgl.input.Mouse
+import org.lwjgl.opengl.Display
 import java.io.File
 import java.nio.file.Path
 import java.util.IdentityHashMap
@@ -106,6 +107,7 @@ private class ClientPlatform(override val configDir: Path) : Platform {
     override val inGame get() = client.currentScreen == null && client.theWorld != null
     override val inMainMenu get() = client.currentScreen is GuiMainMenu ||
         client.currentScreen?.javaClass?.name == "lumien.custommainmenu.gui.GuiCustom"
+    override val playbackDucked get() = client.isGamePaused || (Display.isCreated() && !Display.isActive())
     override val chatOpen get() = client.currentScreen is GuiChat
     override val hudHidden get() = client.gameSettings.hideGUI
     override val guiScale get() = ScaledResolution(client, windowWidth, windowHeight).scaleFactor

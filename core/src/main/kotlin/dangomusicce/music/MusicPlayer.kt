@@ -53,6 +53,9 @@ object MusicPlayer {
     const val DEFAULT_VOLUME = 0.1f
 
     @Volatile var volume = DEFAULT_VOLUME
+    /** 暂停游戏或窗口退到后台时的音量倍率（0..1，不影响 UI 显示的用户音量） */
+    @Volatile var outputVolumeScale = 1f
+    val effectiveVolume: Float get() = (volume * outputVolumeScale).coerceIn(0f, 1f)
     @Volatile var playbackFades = true
 
     /** 声音从哪里放：0 自动（安卓用游戏的 OpenAL，电脑用 Java Sound），1 Java Sound，2 游戏的 OpenAL。换了就从当前位置重新开始放 */
@@ -1346,9 +1349,10 @@ object MusicPlayer {
                     Thread.sleep(15)
                 }
                 if (gen != generation) break
-                if (volume != appliedVolume) {
-                    output.setVolume(volume)
-                    appliedVolume = volume
+                val targetVolume = effectiveVolume
+                if (targetVolume != appliedVolume) {
+                    output.setVolume(targetVolume)
+                    appliedVolume = targetVolume
                 }
                 val len = frame.length
                 val pcm = frame.samples
@@ -1401,8 +1405,9 @@ object MusicPlayer {
                     val reopened = reopenOutput(gen, output, frame.rate, frame.channels, frame.sourceBits, (decodedMs - frameMs).toLong()) ?: throw e
                     out = reopened
                     if (reopened.lost) throw e
-                    reopened.setVolume(volume)
-                    appliedVolume = volume
+                    val reopenedVol = effectiveVolume
+                    reopened.setVolume(reopenedVol)
+                    appliedVolume = reopenedVol
                     reopened.write(pcmBytes, 0, byteCount)
                 }
             }
