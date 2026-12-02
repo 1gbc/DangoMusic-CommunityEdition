@@ -273,7 +273,7 @@ public final class WallLyricCheck {
         {
             GridWorld w = new GridWorld();
             w.fill(-2, 2, 64, 66, 10, 10, WallCell.BACKING);
-            WallProbe p = probe(0.5, 65.0, 2.0, 0, 0, 1, 0, 0, 0, 24.0, 1.0f);
+            WallProbe p = probe(0.5, 65.0, 2.0, 0, 0, 1, 0, 0, 0, 24.0, 0.0f);
             WallClearQuery grazing = (x0, y0, z0, x1, y1, z1) -> 0.97;
             WallPlacement ok = WallLyricPlacer.INSTANCE.place(
                 p, new WallTextContent("Grazing ray", null, null), measure, w, grazing, List.of(), 1L, 0L
@@ -396,7 +396,7 @@ public final class WallLyricCheck {
         {
             GridWorld w = new GridWorld();
             w.fill(-6, 5, 62, 67, 80, 80, WallCell.BACKING);
-            WallProbe p = probe(0.0, 65.0, 0.0, 0, 0, 1, 0, 0, 0, 128.0, 1.0f);
+            WallProbe p = probe(0.0, 65.0, 0.0, 0, 0, 1, 0, 0, 0, 128.0, 2.1f);
             check(WallLyricPlacer.INSTANCE.findCandidates(p, w).stream().anyMatch(c -> c.getValidCells() == 12 * 6),
                 "An 80-block scan must find the full 12x6 wall");
             final long[] clock = {1_000_000_000L};
@@ -487,7 +487,7 @@ public final class WallLyricCheck {
         {
             GridWorld w = new GridWorld();
             w.fill(-5, 6, 62, 67, 10, 10, WallCell.BACKING);
-            WallProbe p = probe(0.5, 65.0, 2.0, 0, 0, 1, 0, 0, 0, 24.0, 1.0f);
+            WallProbe p = probe(0.5, 65.0, 2.0, 0, 0, 1, 0, 0, 0, 24.0, 0.0f);
             WallTextContent content = new WallTextContent("Foreground pillar", null, null);
             // The pillar's shadow reaches the negative-U upper corner beyond the clear center strip.
             WallClearQuery pillar = (x0, y0, z0, x1, y1, z1) -> x1 > 1.0 && y1 > 65.0 ? 0.4 : 1.0;
@@ -579,6 +579,547 @@ public final class WallLyricCheck {
                 "The moving floor lyric must be ahead and at least 5.5 blocks away");
         }
 
-        System.out.println("All 21 wall lyric regression checks passed.");
+        // 22. A word-timed gap qualifies at exactly 4,000 ms.
+        {
+            LyricLine timed = new LyricLine(
+                    0L, "Hold", List.of(new LyricWord(0L, 2_000L, "Hold")), null, null);
+            LyricLine next = new LyricLine(6_000L, "Next", List.of(), null, null);
+            WallInterludeDetector detector = new WallInterludeDetector(List.of(timed, next), 0L);
+
+            WallSongState before = detector.resolve(2_699L);
+            check(before instanceof WallSongState.Line
+                            && ((WallSongState.Line) before).getIndex() == 0,
+                    "22: expected line 0 one millisecond before the interlude");
+
+            for (long at : new long[] {2_700L, 5_999L}) {
+                WallSongState state = detector.resolve(at);
+                check(state instanceof WallSongState.Interlude,
+                        "22: expected a timed interlude at " + at);
+                WallSongState.Interlude gap = (WallSongState.Interlude) state;
+                check(gap.getReason() == WallInterludeReason.TIMED_GAP
+                                && gap.getStartMs() == 2_700L
+                                && gap.getEndExclusiveMs() == 6_000L,
+                        "22: expected TIMED_GAP over [2,700, 6,000)");
+            }
+
+            WallSongState atNext = detector.resolve(6_000L);
+            check(atNext instanceof WallSongState.Line
+                            && ((WallSongState.Line) atNext).getIndex() == 1,
+                    "22: expected line 1 at exactly 6,000 ms");
+
+            LyricLine earlierNext = new LyricLine(5_999L, "Next", List.of(), null, null);
+            WallInterludeDetector shorter = new WallInterludeDetector(
+                    List.of(timed, earlierNext), 0L);
+            for (long at : new long[] {2_700L, 4_000L, 5_998L}) {
+                WallSongState state = shorter.resolve(at);
+                check(state instanceof WallSongState.Line
+                                && ((WallSongState.Line) state).getIndex() == 0,
+                        "22: expected line 0 inside the 3,999 ms gap at " + at);
+            }
+        }
+
+        // 23. The first explicit blank determines whether a consecutive blank run qualifies.
+        {
+            LyricLine opening = new LyricLine(0L, "Opening", List.of(), null, null);
+            LyricLine firstBlank = new LyricLine(5_000L, "", List.of(), null, null);
+            LyricLine secondBlank = new LyricLine(5_500L, "", List.of(), null, null);
+            LyricLine next = new LyricLine(7_500L, "Next", List.of(), null, null);
+            WallInterludeDetector detector = new WallInterludeDetector(
+                    List.of(opening, firstBlank, secondBlank, next), 0L);
+
+            for (long at : new long[] {5_000L, 5_500L, 7_499L}) {
+                WallSongState state = detector.resolve(at);
+                check(state instanceof WallSongState.Interlude,
+                        "23: expected an explicit blank interlude at " + at);
+                WallSongState.Interlude gap = (WallSongState.Interlude) state;
+                check(gap.getReason() == WallInterludeReason.EXPLICIT_BLANK
+                                && gap.getStartMs() == 5_000L
+                                && gap.getEndExclusiveMs() == 7_500L,
+                        "23: expected EXPLICIT_BLANK from the first blank to the next line");
+            }
+
+            WallSongState atNext = detector.resolve(7_500L);
+            check(atNext instanceof WallSongState.Line
+                            && ((WallSongState.Line) atNext).getIndex() == 3,
+                    "23: expected line 3 at the end of the explicit blank interlude");
+
+            LyricLine earlierNext = new LyricLine(7_499L, "Next", List.of(), null, null);
+            WallInterludeDetector shorter = new WallInterludeDetector(
+                    List.of(opening, firstBlank, secondBlank, earlierNext), 0L);
+            for (long at : new long[] {5_000L, 5_499L, 5_500L, 7_498L}) {
+                check(shorter.resolve(at) == WallSongState.Blank.INSTANCE,
+                        "23: expected Blank.INSTANCE inside the 2,499 ms blank run at " + at);
+            }
+        }
+
+        // 24. Plain LRC distinguishes a slow cadence from an isolated long gap.
+        {
+            long[] slowStarts = {0L, 9_800L, 20_000L, 30_000L, 40_100L, 50_000L};
+            java.util.List<LyricLine> ballad = new java.util.ArrayList<>();
+            for (int i = 0; i < slowStarts.length; i++) {
+                ballad.add(new LyricLine(slowStarts[i], "Ballad verse " + i,
+                        List.of(), null, null));
+            }
+            WallInterludeDetector slow = new WallInterludeDetector(ballad, 0L);
+            for (int i = 0; i + 1 < slowStarts.length; i++) {
+                long end = slowStarts[i + 1];
+                for (long at = slowStarts[i]; at < end; at += 100L) {
+                    WallSongState state = slow.resolve(at);
+                    check(state instanceof WallSongState.Line
+                                    && ((WallSongState.Line) state).getIndex() == i,
+                            "24: expected ballad line " + i + " at " + at);
+                }
+                WallSongState last = slow.resolve(end - 1L);
+                check(last instanceof WallSongState.Line
+                                && ((WallSongState.Line) last).getIndex() == i,
+                        "24: expected ballad line " + i + " through its last millisecond");
+            }
+
+            long[] starts = {0L, 2_500L, 5_000L, 7_500L, 10_000L, 24_000L,
+                    26_500L, 29_000L, 31_500L, 34_000L};
+            java.util.List<LyricLine> verses = new java.util.ArrayList<>();
+            for (int i = 0; i < starts.length; i++) {
+                verses.add(new LyricLine(starts[i], "Plain verse " + i,
+                        List.of(), null, null));
+            }
+            WallInterludeDetector calibrated = new WallInterludeDetector(verses, 0L);
+            long gapStart = starts[4] + calibrated.estimatedSungDurationMs(4) + 1_200L;
+            check(gapStart < starts[5], "24: expected room for a plain LRC interlude");
+
+            WallSongState before = calibrated.resolve(gapStart - 1L);
+            check(before instanceof WallSongState.Line
+                            && ((WallSongState.Line) before).getIndex() == 4,
+                    "24: expected line 4 through the last millisecond of the grace period");
+
+            for (long at : new long[] {gapStart, starts[5] - 1L}) {
+                WallSongState state = calibrated.resolve(at);
+                check(state instanceof WallSongState.Interlude,
+                        "24: expected a plain LRC interlude at " + at);
+                WallSongState.Interlude gap = (WallSongState.Interlude) state;
+                check(gap.getReason() == WallInterludeReason.PLAIN_GAP
+                                && gap.getStartMs() == gapStart
+                                && gap.getEndExclusiveMs() == starts[5],
+                        "24: expected PLAIN_GAP from estimated sung end + 1,200 ms");
+            }
+
+            for (long at : new long[] {starts[5], starts[6] - 1L}) {
+                WallSongState state = calibrated.resolve(at);
+                check(state instanceof WallSongState.Line
+                                && ((WallSongState.Line) state).getIndex() == 5,
+                        "24: expected a normal line after the isolated gap at " + at);
+            }
+        }
+
+        // 25. Word-timed and calibrated plain LRC outros (known & unknown durations).
+        {
+            LyricLine lastTimed = new LyricLine(0L, "Final note",
+                    List.of(new LyricWord(0L, 1_000L, "Final "),
+                            new LyricWord(1_000L, 1_000L, "note")), null, null);
+            long duration = 20_000L;
+            WallInterludeDetector knownTimed = new WallInterludeDetector(List.of(lastTimed), duration);
+            WallSongState stateTimed = knownTimed.resolve(duration - 1L);
+            check(stateTimed instanceof WallSongState.Interlude,
+                    "25: expected a word-timed outro before the known track end");
+            WallSongState.Interlude outroTimed = (WallSongState.Interlude) stateTimed;
+            check(outroTimed.getReason() == WallInterludeReason.OUTRO
+                            && outroTimed.getStartMs() == 2_700L
+                            && outroTimed.getEndExclusiveMs() == duration,
+                    "25: expected OUTRO after final word + 700ms through duration");
+            WallSongState beforeTimed = knownTimed.resolve(2_699L);
+            check(beforeTimed instanceof WallSongState.Line
+                            && ((WallSongState.Line) beforeTimed).getIndex() == 0,
+                    "25: expected final line before word-timed outro");
+            WallInterludeDetector unknownTimed = new WallInterludeDetector(List.of(lastTimed), 0L);
+            check(unknownTimed.resolve(2_700L) instanceof WallSongState.Interlude,
+                    "25: expected word-timed outro even with unknown track duration");
+
+            java.util.List<LyricLine> plainLines = new java.util.ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                plainLines.add(new LyricLine(i * 2_500L, "Plain verse " + i, List.of(), null, null));
+            }
+            long plainDuration = 30_000L;
+            WallInterludeDetector knownPlain = new WallInterludeDetector(plainLines, plainDuration);
+            WallSongState plainState = knownPlain.resolve(plainDuration - 1L);
+            check(plainState instanceof WallSongState.Interlude
+                            && ((WallSongState.Interlude) plainState).getReason() == WallInterludeReason.OUTRO,
+                    "25: expected a plain LRC outro before known track end");
+            WallInterludeDetector unknownPlain = new WallInterludeDetector(plainLines, 0L);
+            check(unknownPlain.resolve(plainDuration - 1L) instanceof WallSongState.Interlude,
+                    "25: expected plain outro with unknown track duration");
+        }
+
+        // 26. Trail exitAll simultaneously transitions active + 11 retired placements with one timestamp.
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-8, 7, 56, 71, 20, 20, WallCell.BACKING);
+            final long[] clock = {1_000_000_000L};
+            WallLyricTrail trail = new WallLyricTrail(() -> clock[0]);
+            trail.syncWorld(new Object());
+            WallProbe p = probe(0.0, 64.0, 2.0, 0, 0, 1, 0, 0, 0, 48.0, 0.5f);
+            for (int i = 0; i < 12; i++) {
+                WallPlacement placed = trail.promoteOrPlace(
+                        "T" + i, new WallTextContent("L" + i, null, null),
+                        i * 1_000L, p, measure, w, w, 12);
+                check(placed != null, "26: expected placement #" + i + " to fit in budget 12");
+                clock[0] += 1_000_000_000L;
+            }
+            check(trail.active() != null && trail.trails().size() == 11 && trail.exiting().isEmpty(),
+                    "26: expected 1 active + 11 retired placements before exitAll");
+
+            clock[0] += 250_000_000L;
+            int moved = trail.exitAll();
+            check(moved == 12, "26: expected exitAll to return 12, got " + moved);
+            check(trail.active() == null && trail.trails().isEmpty() && trail.exiting().size() == 12,
+                    "26: expected all 12 placements in exiting queue");
+            for (WallPlacement item : trail.exiting()) {
+                check(Long.valueOf(clock[0]).equals(item.getExitingAtNanos()),
+                        "26: expected every exiting placement to share timestamp " + clock[0]);
+            }
+
+            clock[0] += 419_000_000L;
+            trail.tick(w, 12);
+            check(trail.exiting().size() == 12, "26: expected all 12 still animating before 420 ms");
+            clock[0] += 1_000_000L;
+            trail.tick(w, 12);
+            check(trail.exiting().isEmpty(), "26: expected all 12 reaped at 420 ms");
+        }
+
+        // 27. Mixed word timing groups Latin letters and preserves UTF-16 indexing.
+        {
+            String note = "\uD83C\uDFB5";
+            String text = "你好 forever!" + note;
+            LyricLine line = new LyricLine(0L, text,
+                    List.of(new LyricWord(100L, 100L, "你"),
+                            new LyricWord(250L, 100L, "好"),
+                            new LyricWord(420L, 100L, "for"),
+                            new LyricWord(580L, 100L, "ever"),
+                            new LyricWord(730L, 50L, "!"),
+                            new LyricWord(800L, 100L, note)),
+                    null, null);
+            long[] schedule = WallWordPopSchedule.build(line, 1_000L);
+            String glyphs = text.replaceAll("\\s+", "");
+            check(schedule.length == glyphs.length(),
+                    "27: expected one entry per non-whitespace UTF-16 code unit");
+            for (int i = 1; i < schedule.length; i++) {
+                check(schedule[i - 1] <= schedule[i],
+                        "27: expected nondecreasing timestamps at index " + i);
+            }
+            check(schedule[0] == 100L && schedule[1] == 250L,
+                    "27: expected each CJK character at its own start");
+
+            int latinStart = glyphs.indexOf("forever");
+            for (int i = latinStart; i < latinStart + "forever".length(); i++) {
+                check(schedule[i] == 420L,
+                        "27: expected every letter in forever at the earliest word start");
+            }
+
+            int noteStart = glyphs.indexOf(note);
+            check(schedule[noteStart] == schedule[noteStart + 1],
+                    "27: expected both UTF-16 code units of the note to reveal together");
+        }
+
+        // 28. Plain LRC glyphs finish within the estimated sung duration before a gap.
+        {
+            LyricLine beforeGap = new LyricLine(10_000L, "春夏 秋冬", List.of(), null, null);
+            WallInterludeDetector detector = new WallInterludeDetector(
+                    List.of(new LyricLine(0L, "Verse one", List.of(), null, null),
+                            new LyricLine(2_500L, "Verse two", List.of(), null, null),
+                            new LyricLine(5_000L, "Verse three", List.of(), null, null),
+                            new LyricLine(7_500L, "Verse four", List.of(), null, null),
+                            beforeGap,
+                            new LyricLine(24_000L, "Verse six", List.of(), null, null),
+                            new LyricLine(26_500L, "Verse seven", List.of(), null, null),
+                            new LyricLine(29_000L, "Verse eight", List.of(), null, null)),
+                    0L);
+            long estimated = detector.estimatedSungDurationMs(4);
+            long interludeStart = 10_000L + estimated + 1_200L;
+            WallSongState state = detector.resolve(interludeStart);
+            check(state instanceof WallSongState.Interlude
+                            && ((WallSongState.Interlude) state).getReason()
+                                    == WallInterludeReason.PLAIN_GAP,
+                    "28: expected a plain LRC interlude after the scheduled line");
+
+            long[] schedule = WallWordPopSchedule.build(beforeGap, estimated);
+            check(schedule.length == 4 && schedule[0] == 0L,
+                    "28: expected four glyph timestamps starting at the line onset");
+            for (int i = 1; i < schedule.length; i++) {
+                check(schedule[i] >= schedule[i - 1] && schedule[i] <= estimated,
+                        "28: expected glyph " + i + " within the estimated sung duration");
+            }
+            check(schedule[schedule.length - 1] > 0L,
+                    "28: expected the plain LRC glyphs to reveal over time");
+        }
+
+        // 29. Pop samples settle at 160 ms, including glyphs pending when a line retires.
+        {
+            WallPopSample hidden = WallWordPopSchedule.computePop(-1.0f);
+            check(!hidden.getVisible(), "29: expected a negative-age glyph to be hidden");
+
+            WallPopSample popping = WallWordPopSchedule.computePop(40.0f);
+            check(popping.getVisible() && popping.getAlpha() > 0.0f
+                            && popping.getScale() > 1.0f && popping.getOffsetY() < 0.0f,
+                    "29: expected the 40 ms glyph to be visible, enlarged, and raised");
+
+            WallPopSample resting = WallWordPopSchedule.computePop(160.0f);
+            check(resting.getVisible() && resting.getAlpha() == 1.0f
+                            && resting.getScale() == 1.0f && resting.getOffsetY() == 0.0f,
+                    "29: expected the 160 ms glyph to be fully visible at rest");
+
+            long retiredSongOffset = 1_000L;
+            long maxCharAt = 5_000L;
+            check(WallWordPopSchedule.retiredGlyphAgeMs(
+                            maxCharAt, retiredSongOffset, 0.0f, maxCharAt) < 0.0f,
+                    "29: expected the last pending glyph to be hidden at retirement");
+            for (long charAt : new long[] {1_001L, 3_000L, maxCharAt}) {
+                check(WallWordPopSchedule.retiredGlyphAgeMs(
+                                charAt, retiredSongOffset, 80.0f, maxCharAt) >= 0.0f,
+                        "29: expected glyph " + charAt + " to start within 80 ms of retirement");
+                check(WallWordPopSchedule.retiredGlyphAgeMs(
+                                charAt, retiredSongOffset, 240.0f, maxCharAt) >= 160.0f,
+                        "29: expected glyph " + charAt + " to settle by 240 ms after retirement");
+            }
+        }
+
+        // 30. Plain LRC pop reveal tracks each line's own slot without stretching fast verses or cutting slow choruses.
+        {
+            List<LyricLine> song = List.of(
+                    new LyricLine(1_190L, "鉄の弾が　正義の証明", List.of(), null, null),
+                    new LyricLine(3_880L, "貫けば　英雄に近づいた", List.of(), null, null),
+                    new LyricLine(6_710L, "その目を閉じて　触れてみれば", List.of(), null, null),
+                    new LyricLine(9_270L, "同じ形　同じ体温の悪魔", List.of(), null, null),
+                    new LyricLine(14_510L, "僕はダメで　あいつはいいの？", List.of(), null, null),
+                    new LyricLine(17_370L, "そこに壁があっただけなのに", List.of(), null, null),
+                    new LyricLine(20_020L, "生まれてしまった　運命嘆くな", List.of(), null, null),
+                    new LyricLine(22_560L, "僕らはみんな　自由なんだから", List.of(), null, null),
+                    new LyricLine(52_040L, "世界は残酷だ　それでも君を愛すよ", List.of(), null, null),
+                    new LyricLine(62_540L, "何を犠牲にしても　それでも君を守るよ", List.of(), null, null)
+            );
+            WallInterludeDetector detector = new WallInterludeDetector(song, 0L);
+
+            long fastPop = detector.popRevealDurationMs(5); // 2,650 ms slot
+            check(fastPop >= 1_850L && fastPop <= 2_150L,
+                    "30: expected 2.65s fast verse pop duration around 2.0s, got " + fastPop);
+
+            long slowChorusPop = detector.popRevealDurationMs(8); // 10,500 ms slot (NOT truncated to ~6s)
+            check(slowChorusPop >= 8_800L && slowChorusPop <= 9_300L,
+                    "30: expected 10.5s slow chorus pop duration around 9.0s, got " + slowChorusPop);
+
+            long preInterludePop = detector.popRevealDurationMs(7); // 29,480 ms gap triggers PLAIN_GAP
+            check(preInterludePop < 10_000L && preInterludePop < detector.estimatedSungDurationMs(7),
+                    "30: expected pre-interlude pop duration to stay bounded to sung estimate, got " + preInterludePop);
+        }
+
+        // 31. Phrase-pause weighting slows down across ideographic spaces and reserves 160ms settle lead.
+        {
+            LyricLine chorus = new LyricLine(52_040L, "世界は残酷だ\u3000それでも君を愛すよ", List.of(), null, null);
+            long[] schedule = WallWordPopSchedule.build(chorus, 9_000L);
+            check(schedule.length == 15, "31: expected 15 non-whitespace glyphs");
+            check(schedule[schedule.length - 1] == 9_000L - 160L,
+                    "31: expected final glyph onset 160ms before reveal completion, got " + schedule[schedule.length - 1]);
+            long intraPhraseStep = schedule[1] - schedule[0];
+            long pauseStep = schedule[6] - schedule[5]; // between だ and そ across \u3000
+            check(pauseStep > intraPhraseStep + 200L,
+                    "31: expected pause step across full-width space (" + pauseStep + ") > intra-phrase step (" + intraPhraseStep + ")");
+        }
+
+        // 32. Retiring or exiting a live line preserves its current song progress without flashing back to 0.
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-6, 6, 62, 67, 12, 12, WallCell.BACKING);
+            final long[] clock = {1_000_000_000L};
+            WallLyricTrail trail = new WallLyricTrail(() -> clock[0]);
+            trail.syncWorld(new Object());
+            WallProbe p = probe(0.0, 65.0, 2.0, 0, 0, 1, 0, 0, 0, 24.0, 1.0f);
+
+            WallPlacement line1 = trail.promoteOrPlace(
+                    "R1", new WallTextContent("Line one complete", null, null), 10_000L, p, measure, w, w, 4);
+            check(line1 != null, "32: expected first line placed");
+            clock[0] += 5_000_000_000L;
+            trail.updateSongMs(15_000L);
+
+            WallPlacement line2 = trail.promoteOrPlace(
+                    "R2", new WallTextContent("Line two starts", null, null), 15_000L, p, measure, w, w, 4);
+            check(line2 != null && trail.trails().size() == 1, "32: expected line1 retired");
+            WallPlacement retired1 = trail.trails().get(0);
+            check(retired1.getFrozenSongMs() == 15_000L,
+                    "32: expected retired line1 frozenSongMs == 15,000 ms (no backward flash), got " + retired1.getFrozenSongMs());
+
+            float settledAge = WallWordPopSchedule.retiredGlyphAgeMs(3_800L, 15_000L - 10_000L, 0.0f, 3_800L);
+            check(settledAge >= 160.0f,
+                    "32: expected already-popped trailing char to remain settled at retirement, got " + settledAge);
+
+            clock[0] += 3_000_000_000L;
+            int exited = trail.exitAll(18_000L);
+            check(exited == 2 && trail.exiting().size() == 2, "32: expected both lines exiting");
+            check(trail.exiting().get(0).getFrozenSongMs() == 18_000L,
+                    "32: expected exitAll to stamp live songMs on active line");
+        }
+
+        // 33. WallDistanceScale maps leftmost 0 to automatic 4..256-block scaling and matches manual max at 11.0.
+        {
+            double near = WallDistanceScale.autoRowHeightBlocks(4.0);
+            double mid = WallDistanceScale.autoRowHeightBlocks(36.0);
+            double far = WallDistanceScale.autoRowHeightBlocks(120.0);
+            double maxAuto = WallDistanceScale.autoRowHeightBlocks(256.0);
+            check(near == 0.38 && mid > 1.5 && far > 5.0 && maxAuto >= 10.5 && maxAuto <= 11.0,
+                    "33: expected smooth auto row-height curve from 0.38 to ~11.0, got "
+                            + near + ", " + mid + ", " + far + ", " + maxAuto);
+            check(WallDistanceScale.targetRowHeightBlocks(0.0f, 256.0, 1.0f) == maxAuto,
+                    "33: expected slider=0 to invoke auto scaling");
+            check(Math.abs(WallDistanceScale.targetRowHeightBlocks(11.0f, 20.0, 1.0f) - 11.0) < 1e-6,
+                    "33: expected manual slider max 11.0f to equal 256-block auto ceiling");
+        }
+
+        // 34. 256-block distant megabase wall placement & unloaded chunk stopping
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-24, 24, 54, 78, 220, 220, WallCell.BACKING);
+            WallProbe p = probe(0.0, 65.0, 0.0, 0, 0, 1, 0, 0, 0, 256.0, 0.0f);
+            WallPlacement distant = WallLyricPlacer.INSTANCE.place(
+                    p, new WallTextContent("Factory Wall 220", null, null), measure, w, w, List.of(), 1L, 0L);
+            check(distant != null && distant.getFace() == WallFace.NORTH && distant.getPlaneCoord() == 220
+                            && distant.getScale() * WallLyricPlacer.ROW_HEIGHT >= 6.0f,
+                    "34: expected auto-scaled large lyric on 220-block distant wall");
+
+            GridWorld unloaded = new GridWorld();
+            unloaded.fill(-24, 24, 54, 78, 160, 160, WallCell.UNLOADED);
+            unloaded.fill(-24, 24, 54, 78, 220, 220, WallCell.BACKING);
+            check(WallLyricPlacer.INSTANCE.findCandidates(p, unloaded).isEmpty(),
+                    "34: unloaded chunk boundary must stop rays safely");
+        }
+
+        // 35. Avoid bottom-center hotbar zone when upper wall space is available
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-5, 5, 58, 72, 12, 12, WallCell.BACKING);
+            // Eye at Y=67 looking horizontally along +Z: bottom-center wall hits Y=60..62 (below crosshair/hotbar)
+            WallProbe p = probe(0.0, 67.0, 0.0, 0, 0, 1, 0, 0, 0.2, 36.0, 0.0f);
+            WallPlacement upper = WallLyricPlacer.INSTANCE.place(
+                    p, new WallTextContent("Keep clear of hotbar", null, null), measure, w, w, List.of(), 1L, 0L);
+            check(upper != null && upper.getCenter().getY() >= 64.0,
+                    "35: expected moving placement above bottom-center hotbar zone, got Y="
+                            + (upper == null ? "null" : upper.getCenter().getY()));
+        }
+
+        // 36. Stationary viewer looking at wide panorama spreads consecutive lines across distinct walls/regions
+        {
+            GridWorld w = new GridWorld();
+            // Center wall + Left wall + Right wall in FOV
+            w.fill(-5, 5, 62, 70, 14, 14, WallCell.BACKING);
+            w.fill(-16, -7, 62, 70, 12, 12, WallCell.BACKING);
+            w.fill(7, 16, 62, 70, 12, 12, WallCell.BACKING);
+            WallProbe p = probe(0.0, 66.0, 0.0, 0, 0, 1, 0, 0, 0, 36.0, 0.0f);
+            var placed = new java.util.ArrayList<WallPlacement>();
+            for (int i = 0; i < 3; i++) {
+                WallPlacement next = WallLyricPlacer.INSTANCE.place(
+                        p, new WallTextContent("Spread line " + i, null, null),
+                        measure, w, w, placed, (i + 1) * 1_000_000_000L, i * 2000L);
+                check(next != null, "36: expected spread placement #" + i);
+                placed.add(next);
+            }
+            double minX = placed.stream().mapToDouble(it -> it.getCenter().getX()).min().orElse(0.0);
+            double maxX = placed.stream().mapToDouble(it -> it.getCenter().getX()).max().orElse(0.0);
+            check(maxX - minX >= 8.0,
+                    "36: expected 3 stationary placements to spread across left/center/right walls, got X span="
+                            + (maxX - minX));
+        }
+
+        // 37. Mining a block behind an existing wall lyric keeps it alive and folds glyphs along the U-shaped notch
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-4, 4, 64, 64, 10, 11, WallCell.BACKING);
+            WallProbe p = probe(0.5, 64.5, 4.0, 0, 0, 1, 0, 0, 0, 24.0, 1.0f);
+            WallPlacement placed = WallLyricPlacer.INSTANCE.place(
+                    p, new WallTextContent("Ledge conform test line", null, null), measure, w, w, List.of(), 1L, 0L);
+            check(placed != null && placed.getFace() == WallFace.NORTH && placed.getPlaneCoord() == 10,
+                    "37: expected initial ledge placement");
+            int minedX = (int) Math.floor(placed.getCenter().getX());
+            w.set(minedX, 64, 10, WallCell.OPEN);
+            check(!WallSurfaceFold.INSTANCE.isFlat(placed, w),
+                    "37: mining the center block must mark the ledge non-flat");
+            check(WallLyricPlacer.INSTANCE.isSupported(placed, w),
+                    "37: mining the center block with solid backing behind must keep the lyric supported");
+
+            GridWorld notch = new GridWorld();
+            notch.fill(-3, 3, 64, 64, 10, 11, WallCell.BACKING);
+            notch.set(0, 64, 10, WallCell.OPEN);
+            WallPlacement centered = foldPlacement(WallFace.NORTH, 10, new WallVec3(0.5, 64.5, 10.0),
+                    new WallBounds(-2.0, 1.0, 64.1, 64.9));
+            double off = WallLyricPlacer.SURFACE_OFFSET;
+            FoldedGlyphPose leftFront = WallSurfaceFold.INSTANCE.resolve(centered, -2.0, 0.0, off, notch);
+            FoldedGlyphPose leftInner = WallSurfaceFold.INSTANCE.resolve(centered, -0.8, 0.0, off, notch);
+            FoldedGlyphPose backWall = WallSurfaceFold.INSTANCE.resolve(centered, 0.0, 0.0, off, notch);
+            FoldedGlyphPose rightInner = WallSurfaceFold.INSTANCE.resolve(centered, 0.8, 0.0, off, notch);
+            FoldedGlyphPose rightFront = WallSurfaceFold.INSTANCE.resolve(centered, 2.0, 0.0, off, notch);
+            check(leftFront.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(leftFront.getPos().getZ() - (10.0 - off)) < 1e-6,
+                    "37: left segment stays on front north face");
+            check(leftInner.getFrame().getNormal().equals(new WallInt3(-1, 0, 0)),
+                    "37: left notch wall folds onto west face");
+            check(backWall.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(backWall.getPos().getZ() - (11.0 - off)) < 1e-6,
+                    "37: notch center re-anchors onto back north face");
+            check(rightInner.getFrame().getNormal().equals(new WallInt3(1, 0, 0)),
+                    "37: right notch wall folds onto east face");
+            check(rightFront.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(rightFront.getPos().getZ() - (10.0 - off)) < 1e-6,
+                    "37: right segment exits notch back onto front north face");
+
+            WallPlacement sideAnchored = foldPlacement(WallFace.NORTH, 10, new WallVec3(1.5, 64.5, 10.0),
+                    new WallBounds(-2.0, 2.0, 64.1, 64.9));
+            FoldedGlyphPose walkLeftFront = WallSurfaceFold.INSTANCE.resolve(sideAnchored, 0.0, 0.0, off, notch);
+            FoldedGlyphPose walkLeftInner = WallSurfaceFold.INSTANCE.resolve(sideAnchored, 0.8, 0.0, off, notch);
+            FoldedGlyphPose walkBack = WallSurfaceFold.INSTANCE.resolve(sideAnchored, 2.0, 0.0, off, notch);
+            FoldedGlyphPose walkRightInner = WallSurfaceFold.INSTANCE.resolve(sideAnchored, 2.8, 0.0, off, notch);
+            FoldedGlyphPose walkRightFront = WallSurfaceFold.INSTANCE.resolve(sideAnchored, 3.8, 0.0, off, notch);
+            check(walkLeftFront.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && walkLeftInner.getFrame().getNormal().equals(new WallInt3(-1, 0, 0))
+                            && walkBack.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && walkRightInner.getFrame().getNormal().equals(new WallInt3(1, 0, 0))
+                            && walkRightFront.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(walkBack.getPos().getZ() - (11.0 - off)) < 1e-6
+                            && Math.abs(walkRightFront.getPos().getZ() - (10.0 - off)) < 1e-6,
+                    "37: side-anchored walk must complete all 4 folds cleanly across a 1-block notch");
+        }
+
+        // 38. Multi-row recess stays upright, protruding block pushes text forward, and full demolition prunes it
+        {
+            GridWorld w = new GridWorld();
+            w.fill(-3, 3, 64, 65, 10, 11, WallCell.BACKING);
+            w.set(0, 64, 10, WallCell.OPEN);
+            double off = WallLyricPlacer.SURFACE_OFFSET;
+            WallPlacement tall = foldPlacement(WallFace.NORTH, 10, new WallVec3(0.5, 65.0, 10.0),
+                    new WallBounds(-2.0, 1.0, 64.1, 65.9));
+            check(WallLyricPlacer.INSTANCE.isSupported(tall, w), "38: partial recess must remain supported");
+            FoldedGlyphPose topRow = WallSurfaceFold.INSTANCE.resolve(tall, 0.0, 0.5, off, w);
+            FoldedGlyphPose bottomRow = WallSurfaceFold.INSTANCE.resolve(tall, 0.0, -0.5, off, w);
+            check(topRow.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(topRow.getPos().getZ() - (10.0 - off)) < 1e-6,
+                    "38: intact top row stays on front north face");
+            check(bottomRow.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(bottomRow.getPos().getZ() - (11.0 - off)) < 1e-6,
+                    "38: mined bottom row recesses upright onto back north face instead of flipping to ceiling");
+
+            GridWorld bump = new GridWorld();
+            bump.fill(-3, 3, 64, 64, 10, 11, WallCell.BACKING);
+            bump.set(0, 64, 9, WallCell.BACKING);
+            WallPlacement ledge = foldPlacement(WallFace.NORTH, 10, new WallVec3(0.5, 64.5, 10.0),
+                    new WallBounds(-2.0, 1.0, 64.1, 64.9));
+            check(WallLyricPlacer.INSTANCE.isSupported(ledge, bump), "38: protruding block in front remains supported");
+            FoldedGlyphPose bumpedCenter = WallSurfaceFold.INSTANCE.resolve(ledge, 0.0, 0.0, off, bump);
+            FoldedGlyphPose bumpedRight = WallSurfaceFold.INSTANCE.resolve(ledge, 2.0, 0.0, off, bump);
+            check(bumpedCenter.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(bumpedCenter.getPos().getZ() - (9.0 - off)) < 1e-6,
+                    "38: protruding block re-anchors center onto front block z=9");
+            check(bumpedRight.getFrame().getNormal().equals(new WallInt3(0, 0, -1))
+                            && Math.abs(bumpedRight.getPos().getZ() - (10.0 - off)) < 1e-6,
+                    "38: walking past protruding block wraps back onto main wall z=10");
+
+            bump.fill(-3, 3, 64, 65, 9, 11, WallCell.OPEN);
+            check(!WallLyricPlacer.INSTANCE.isSupported(ledge, bump),
+                    "38: demolishing the entire wall leaves empty air and must fail support check");
+        }
+
+        System.out.println("All 38 wall lyric regression checks passed.");
     }
 }

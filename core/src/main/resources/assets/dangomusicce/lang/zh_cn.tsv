@@ -12,7 +12,7 @@ Click, then press a key · Backspace clears	点击后按键设置，退格键清
 Song card	歌曲卡片
 Overlay	悬浮显示
 Dynamic Island	灵动岛
-Placement	位置
+Placement	空间与朝向
 In the world	世界中的歌词
 Glow	发光
 Deep Glow	柔和光晕
@@ -202,7 +202,7 @@ Room %s is empty	房间 %s 已经没人了
 Failed to create room: %s	创建房间失败（%s）
 Failed to join room: %s	加入失败（%s）
 Reset	重置
-NetEase	网易云
+NetEase	网易云音乐
 QQ Music	QQ 音乐
 Kugou	酷狗
 Music source	音乐来源
@@ -377,9 +377,9 @@ Custom translation color	自定义翻译颜色
 Used when Lyric colors is set to Custom color	歌词配色选"自定义颜色"时使用
 Show now playing	显示正在播放
 Environment audio strength	环境音效强度
-Appearance	外观
+Appearance	外观与动效
 Font and colors	字体和颜色
-Position	位置
+Position	精确位置（横向 / 纵向）
 Where the lyrics float	歌词在世界里的位置
 Song info	歌曲信息
 Top left, classic style	左上角，原版风格
@@ -743,7 +743,7 @@ Side line spacing	行距
 Space between lines in the side list (it never gets so tight that lines overlap)	侧边列表每行之间的距离（调到最小也不会让两行叠在一起）
 Where lyrics appear: floating in the world, on the screen edge, both, on nearby walls, or nowhere	歌词显示在哪：3D 漂浮、贴在墙面上、像驾驶舱一样贴在屏幕边、两者都要，或者不显示
 Cockpit lyrics	驾驶舱歌词
-Hidden	不显示
+Hidden	隐藏
 Style and translation	样式与翻译
 Position and tilt	位置与倾斜
 Cockpit look	驾驶舱外观
@@ -758,7 +758,7 @@ Text opacity	文字不透明度
 Lower it so the lyrics cover less of the game	调低一点，歌词挡住的游戏画面更少
 The letters become see-through glass that bends the game behind them; off is solid glowing text	字变成透明的玻璃，透出并扭曲后面的游戏画面；关掉是实心的发光字
 How strongly the text and halo glow	文字和光晕发光的强弱
-Interface	界面
+Interface	界面外观
 Look and language	风格与语言
 Advanced	高级
 Output and buffering	输出与缓冲
@@ -1014,12 +1014,11 @@ Wall lyrics · Basic	墙面歌词 · 基础
 Wall scanning, trail and visual look	找墙距离、留痕句数与墙面质感
 3D and wall lyrics · Font and colors	3D 与墙面歌词 · 字体与配色
 Font, color palette and rainbow speed	字体、渐变配色与彩虹速度
-3D lyrics · Advanced	3D 歌词 · 高级微调
 Placement, glow and motion	空间避让、光晕与动态效果
 3D and wall lyrics · KTV	3D 与墙面歌词 · KTV 逐字
 Word-by-word highlight and shadow	逐字点亮进度、底色与阴影
 Wall lyric size	墙面字号大小
-Scale multiplier for wall-projected lyrics	贴在墙上的歌词大小比例（在墙不够宽时会自动缩小）
+Auto distance scaling at 0, or fixed row height multiplier up to 256-block max	拖到最左（自动）时按距离自动缩放，向右拖动改为固定倍率（最高对齐 256 格自动上限）
 Wall lyric trail	留痕句数
 How many current and recent lines stay on nearby walls	当前句和走过留在身后墙上的旧句加起来最多保留几句
 Wall search distance	最远找墙距离
@@ -1034,3 +1033,51 @@ Float automatically	自动退回空中
 Hide until a wall is available	暂不显示
 Wall lyric font	墙面歌词字体
 Pixel font, smooth font, or a .ttf / .otf font from config/dangomusicce/fonts for wall lyrics	墙面歌词独立字体：可选像素字体、默认平滑字体、字体文件夹或系统字体（与 3D / 驾驶舱互不干扰）
+Wall word pop	逐字弹出
+Words pop onto the wall one by one as they are sung	歌词在墙面上跟着演唱节奏逐字弹出，关闭则整句直接出现
+HUD & Requests	HUD 与点歌台
+Multiplayer & Fun	联机与趣味
+3D + Cockpit	3D + 驾驶舱
+3D+Cockpit	3D+驾驶舱
+Wall · Painted	墙面 · 涂鸦
+Roam	漫游
+Back	返回
+Open	打开
+settingsCache|Clear	清理
+Display & presets	显示与预设
+Layout	布局与范围
+KTV	KTV 逐字
+Glow and motion	光晕与动态
+Geometry and movement	几何尺寸与惯性
+Text and glass	文字与玻璃质感
+3D tuning	3D 歌词微调
+Cockpit tuning	驾驶舱微调
+Output & cache	输出与缓存
+Enable Dynamic Island	启用灵动岛
+When F1 hides the game HUD	F1 隐藏界面时显示
+Request card appearance	点歌台外观与位置
+Nearby sharing	附近共享
+Shared stream quality	共享音质
+Listening rooms	听歌房
+Motion & timing	动作与踩点
+Player & HUD	播放器与界面
+Playback controls	播放控制
+3D	3D
+Wall	墙面
+Cockpit	驾驶舱
+Apple Music	Apple Music
+3D lyrics · Layout	3D 歌词 · 布局
+3D lyrics · Appearance	3D 歌词 · 外观
+Cockpit lyrics · Layout	驾驶舱 · 布局
+Cockpit lyrics · Appearance	驾驶舱 · 外观
+Enable mob dance	启用生物舞动
+Original audio is on	原音模式已开启
+Clearing…	正在清理…
+Show the Dynamic Island over the game	在游戏画面顶部显示灵动岛
+Hold HUD mouse key to drag when unlocked	解锁后按住 HUD 鼠标交互键可直接拖动
+Auto-pause on Esc / background	ESC 或后台时自动暂停
+Pause playback when singleplayer is paused with Esc or the game goes to the background, and resume on return	单机按 Esc 暂停游戏或游戏退到后台时自动暂停播放，回来后自动继续
+Click to combine multiple modes	点击多选叠加
+Wall settings	墙面歌词设置
+3D settings	3D 歌词设置
+Cockpit settings	驾驶舱歌词设置

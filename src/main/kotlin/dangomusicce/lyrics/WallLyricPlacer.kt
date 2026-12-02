@@ -5,6 +5,7 @@ import java.text.BreakIterator
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -64,6 +65,23 @@ data class WallPlacement(
     val foliage: Boolean = false, val submerged: Boolean = false,
 )
 
+object WallDistanceScale {
+    const val MAX_AUTO_ROW_BLOCKS = 11.0
+
+    @JvmStatic
+    fun autoRowHeightBlocks(distance: Double): Double =
+        (0.046 * distance * Math.pow(120.0 / maxOf(120.0, distance), 0.12))
+            .coerceIn(0.38, MAX_AUTO_ROW_BLOCKS)
+
+    @JvmStatic
+    fun targetRowHeightBlocks(wallScale: Float, distance: Double, surfaceScale: Float): Double {
+        if (!wallScale.isFinite() || wallScale < 0f) return Double.NaN
+        val height = if (wallScale <= 0.01f) autoRowHeightBlocks(distance)
+            else wallScale.toDouble().coerceIn(0.30, MAX_AUTO_ROW_BLOCKS)
+        return (height * surfaceScale).coerceAtMost(MAX_AUTO_ROW_BLOCKS * 1.15)
+    }
+}
+
 object WallLyricPlacer {
     const val SURFACE_OFFSET = 0.05
     const val ROW_HEIGHT = 11f
@@ -113,7 +131,14 @@ object WallLyricPlacer {
                     basis.vCell(voxel.x, voxel.y, voxel.z), yawDeg, basis, foliage = voxel.foliage)
                 if (hits.any { it.face == face && it.plane == hit.plane && it.yawDeg == yawDeg &&
                         it.foliage == hit.foliage && abs(it.u - hit.u) <= 1 && abs(it.v - hit.v) <= 1 }) continue
-                val candidate = expand(hit, query) ?: continue
+                val hitDist = hypot(hypot(voxel.x + 0.5 - probe.eye.x, voxel.z + 0.5 - probe.eye.z),
+                    voxel.y + 0.5 - probe.eye.y)
+                val (maxW, maxH) = when {
+                    hitDist > 80.0 -> 48 to 24
+                    hitDist > 32.0 -> 28 to 14
+                    else -> MAX_WIDTH to MAX_HEIGHT
+                }
+                val candidate = expand(hit, query, maxW, maxH) ?: continue
                 hits.add(hit)
                 candidates.add(candidate)
             }
@@ -178,15 +203,16 @@ object WallLyricPlacer {
             val rounded = it.toFloat()
             if (rounded < it) Math.nextUp(rounded) else rounded
         }
-        if (!probe.wallScale.isFinite() || probe.wallScale <= 0) return null
+        if (!probe.wallScale.isFinite() || probe.wallScale < 0f) return null
         val surfaceScale = when {
             face == WallFace.UP -> 1.28f
             face == WallFace.DOWN -> 1.15f
             candidate.vertical -> 1.12f
             else -> 1.0f
         }
-        val target = max(minimum,
-            (probe.wallScale * surfaceScale * (0.026 * distance).coerceIn(0.30, 2.20) / rowHeight).toFloat())
+        val targetRowBlocks = WallDistanceScale.targetRowHeightBlocks(probe.wallScale, distance, surfaceScale)
+        if (!targetRowBlocks.isFinite()) return null
+        val target = max(minimum, (targetRowBlocks / rowHeight).toFloat())
         if (!target.isFinite()) return null
         val phonetic = content.phonetic.asAnnotation()
         val translation = content.translation.asAnnotation()
@@ -250,9 +276,37 @@ object WallLyricPlacer {
         val speed = probe.velocity.length()
         val moving = speed >= 0.08
         val movement = if (moving && speed.isFinite()) probe.velocity / speed else view
-        val viewWeight = if (moving) 0.26 else 0.30
+        val viewWeight = when {
+            occupied.isEmpty() -> if (moving) 0.26 else 0.30
+            moving -> 0.22
+            else -> 0.16
+        }
         val moveWeight = if (moving) 0.24 else 0.20
-        val candidates = findCandidates(probe, query, occupied)
+        val right = WallVec3(-view.z, 0.0, view.x).unit() ?: WallVec3(1.0, 0.0, 0.0)
+        val camUp = right.cross(view).unit() ?: WallVec3(0.0, 1.0, 0.0)
+        val tanHalfFovY = tan(Math.toRadians(probe.fovDeg.coerceIn(30.0, 130.0)) / 2.0).coerceAtLeast(0.25)
+        val tanHalfFovX = tanHalfFovY * 1.65
+        data class OccupiedProjection(
+            val dir: WallVec3, val center: WallVec3, val face: WallFace, val plane: Int,
+            val weight: Double, val inFront: Boolean, val sx: Double, val sy: Double,
+        )
+        val occupiedProj = occupied.sortedByDescending { it.placedAtNanos }.mapIndexedNotNull { rank, occ ->
+            val delta = occ.center - probe.eye
+            val dir = delta.unit() ?: return@mapIndexedNotNull null
+            val weight = when (rank) {
+                0 -> 1.0
+                1 -> 0.72
+                2 -> 0.48
+                else -> 0.30
+            }
+            val forward = dir.dot(view)
+            val inFront = forward > 0.1
+            val sx = if (inFront) (dir.dot(right) / forward) / tanHalfFovX else 0.0
+            val sy = if (inFront) (dir.dot(camUp) / forward) / tanHalfFovY else 0.0
+            OccupiedProjection(dir, occ.center, occ.face, occ.planeCoord, weight, inFront, sx, sy)
+        }
+        val cachedQuery = CachedCellQuery(query)
+        val candidates = findCandidates(probe, cachedQuery, occupied)
         val widths = HashMap<String, Float>()
         val cachedMeasure = WallLineMeasure { text -> widths.getOrPut(text) { measure.width(text) } }
         fun bestOn(candidates: List<WallCandidate>): WallPlacement? {
@@ -288,13 +342,57 @@ object WallLyricPlacer {
                     if (face == WallFace.UP && moving && movementDot < 0.35) continue
                     val facing = -(direction.x * face.nx + direction.y * face.ny + direction.z * face.nz)
                     if (facing < minFacing) continue
+                    val forward = direction.dot(view)
+                    val inFront = forward > 0.1
+                    val sx = if (inFront) (direction.dot(right) / forward) / tanHalfFovX else 0.0
+                    val sy = if (inFront) (direction.dot(camUp) / forward) / tanHalfFovY else 0.0
+                    val bottomCenterPenalty = when {
+                        inFront && sy < -0.45 && abs(sx) < 0.46 -> {
+                            val depth = ((-0.45 - sy) / 0.55).coerceIn(0.0, 1.0)
+                            val centerFactor = (1.0 - abs(sx) / 0.46).coerceIn(0.25, 1.0)
+                            -(if (moving) 0.72 else 0.55) * (0.35 + 0.65 * depth) * centerFactor
+                        }
+                        inFront && moving && sy < -0.18 && abs(sx) < 0.28 -> -0.22
+                        inFront && sy < -0.72 -> -0.12
+                        else -> 0.0
+                    }
+                    var spreadScore = 0.0
+                    if (occupiedProj.isNotEmpty()) {
+                        var minScreenDist = Double.POSITIVE_INFINITY
+                        for (occ in occupiedProj) {
+                            val angDeg = Math.toDegrees(acos(direction.dot(occ.dir).coerceIn(-1.0, 1.0)))
+                            val screenDist = if (inFront && occ.inFront) {
+                                hypot((sx - occ.sx) * 0.85, sy - occ.sy)
+                            } else {
+                                angDeg / 45.0
+                            }
+                            if (screenDist < 0.65) {
+                                spreadScore -= occ.weight * 0.58 * Math.pow(1.0 - screenDist / 0.65, 1.4)
+                            }
+                            if (angDeg < 26.0) {
+                                spreadScore -= occ.weight * 0.32 * (1.0 - angDeg / 26.0)
+                            }
+                            val worldDist = (center - occ.center).length()
+                            if (occ.face == face && occ.plane == plane && worldDist < 7.0) {
+                                spreadScore -= occ.weight * 0.24 * (1.0 - worldDist / 7.0)
+                            }
+                            if (screenDist < minScreenDist) minScreenDist = screenDist
+                        }
+                        if (minScreenDist.isFinite()) {
+                            spreadScore += 0.26 * min(minScreenDist / 1.15, 1.0)
+                        }
+                        if (inFront && abs(sx) <= 0.82 && sy in -0.40..0.72) {
+                            spreadScore += 0.08
+                        }
+                    }
                     val underfootPenalty = if (face == WallFace.UP && !moving && distance < 4.0) -0.12 else 0.0
                     val score = viewWeight * view.dot(direction) + moveWeight * ((movementDot + 1) / 2) +
-                        0.20 * facing + 0.15 * validCells / (MAX_WIDTH * MAX_HEIGHT) +
-                        0.15 / (1 + abs(distance - comfort) / comfort) + preference + underfootPenalty
+                        0.20 * facing + 0.15 * min(validCells.toDouble() / (MAX_WIDTH * MAX_HEIGHT), 1.5) +
+                        0.15 / (1 + abs(distance - comfort) / comfort) + preference + underfootPenalty +
+                        bottomCenterPenalty + spreadScore
                     if (score <= bestScore || !(clear.clearFraction(probe.eye.x, probe.eye.y, probe.eye.z,
                             center.x, center.y, center.z) >= 0.96)) continue
-                    val fitted = fitLine(candidate, probe, content, cachedMeasure, query, u, v, placedAtNanos,
+                    val fitted = fitLine(candidate, probe, content, cachedMeasure, cachedQuery, u, v, placedAtNanos,
                         frozenSongMs) ?: continue
                     val insetU = min(0.15, (fitted.bounds.maxU - fitted.bounds.minU) / 4.0)
                     val insetV = min(0.15, (fitted.bounds.maxV - fitted.bounds.minV) / 4.0)
@@ -322,7 +420,23 @@ object WallLyricPlacer {
 
     fun isSupported(placement: WallPlacement, query: WallCellQuery): Boolean {
         val (face, plane, _, center, bounds) = placement
-        return submergedIfSupported(face, plane, center, bounds, placement.yawDeg, placement.foliage, query) != null
+        if (submergedIfSupported(face, plane, center, bounds, placement.yawDeg, placement.foliage, query) != null) {
+            return true
+        }
+        val basis = face.basis(placement.yawDeg)
+        val x = floor(center.x).toInt()
+        val y = floor(center.y).toInt()
+        val z = floor(center.z).toInt()
+        val hit = Hit(face, plane, basis.uCell(x, y, z), basis.vCell(x, y, z), placement.yawDeg, basis,
+            foliage = placement.foliage)
+        for (u in floor(bounds.minU).toInt() until ceil(bounds.maxU).toInt()) {
+            for (v in floor(bounds.minV).toInt() until ceil(bounds.maxV).toInt()) {
+                if (hit.cell(query, u, v, 0) == WallCell.UNLOADED || hit.cell(query, u, v, 1) == WallCell.UNLOADED) {
+                    return false
+                }
+            }
+        }
+        return WallSurfaceFold.isConformedSupported(placement, query)
     }
 
     private fun submergedIfSupported(
@@ -391,6 +505,7 @@ object WallLyricPlacer {
         while (true) {
             val (x, y, z) = cell
             val material = query.cell(x, y, z)
+            if (material == WallCell.UNLOADED) return null
             if (face != null && !material.isPassable()) {
                 return if (material == WallCell.BACKING || material == WallCell.FOLIAGE) {
                     SurfaceVoxel(face, x, y, z, foliage = (material == WallCell.FOLIAGE))
@@ -413,8 +528,8 @@ object WallLyricPlacer {
         }
     }
 
-    /** Find the largest dense rectangle through the hit. Populated edges trim empty borders. */
-    private fun expand(hit: Hit, query: WallCellQuery): WallCandidate? {
+    /** Find the largest dense rectangle through the hit, then expand outward for distant wide walls. */
+    private fun expand(hit: Hit, query: WallCellQuery, maxW: Int = MAX_WIDTH, maxH: Int = MAX_HEIGHT): WallCandidate? {
         if (hit.foliage && hit.face.ny != 0) return null
         val width = MAX_WIDTH * 2 - 1
         val height = MAX_HEIGHT * 2 - 1
@@ -481,9 +596,63 @@ object WallLyricPlacer {
             }
             return best
         }
+        fun growDistantWall(core: WallCandidate): WallCandidate {
+            var l = floor(core.bounds.minU).toInt()
+            var r = ceil(core.bounds.maxU).toInt()
+            var b = floor(core.bounds.minV).toInt()
+            var t = ceil(core.bounds.maxV).toInt()
+            var valid = core.validCells
+            var growing = true
+            while (growing) {
+                growing = false
+                if (r - l < maxW) {
+                    if (hit.u - (l - 1) < maxW) {
+                        var add = 0
+                        for (v in b until t) if (hit.valid(query, l - 1, v)) add++
+                        val newArea = (r - l + 1) * (t - b)
+                        if (add > 0 && add * 4 >= (t - b) * 3 && (valid + add) * 4 >= newArea * 3) {
+                            l--; valid += add; growing = true
+                        }
+                    }
+                    if (r - l < maxW && r - hit.u < maxW) {
+                        var add = 0
+                        for (v in b until t) if (hit.valid(query, r, v)) add++
+                        val newArea = (r - l + 1) * (t - b)
+                        if (add > 0 && add * 4 >= (t - b) * 3 && (valid + add) * 4 >= newArea * 3) {
+                            r++; valid += add; growing = true
+                        }
+                    }
+                }
+                if (t - b < maxH) {
+                    if (hit.v - (b - 1) < maxH) {
+                        var add = 0
+                        for (u in l until r) if (hit.valid(query, u, b - 1)) add++
+                        val newArea = (r - l) * (t - b + 1)
+                        if (add > 0 && add * 4 >= (r - l) * 3 && (valid + add) * 4 >= newArea * 3) {
+                            b--; valid += add; growing = true
+                        }
+                    }
+                    if (t - b < maxH && t - hit.v < maxH) {
+                        var add = 0
+                        for (u in l until r) if (hit.valid(query, u, t)) add++
+                        val newArea = (r - l) * (t - b + 1)
+                        if (add > 0 && add * 4 >= (r - l) * 3 && (valid + add) * 4 >= newArea * 3) {
+                            t++; valid += add; growing = true
+                        }
+                    }
+                }
+            }
+            return if (valid == core.validCells) core else core.copy(
+                bounds = WallBounds(l.toDouble(), r.toDouble(), b.toDouble(), t.toDouble()),
+                validCells = valid,
+            )
+        }
         if (hit.foliage) return bestRectangle(3, MAX_WIDTH, 2, vertical = false, lowLedge = false, foliage = true)
         val wall = bestRectangle(3, MAX_WIDTH, 2, vertical = false, lowLedge = false, foliage = false)
-        if (wall != null || hit.face.ny != 0) return wall
+        if (wall != null) {
+            return if (hit.face.ny == 0 && (maxW > MAX_WIDTH || maxH > MAX_HEIGHT)) growDistantWall(wall) else wall
+        }
+        if (hit.face.ny != 0) return null
         return bestRectangle(1, 2, 4, vertical = true, lowLedge = false, foliage = false)
             ?: bestRectangle(3, MAX_WIDTH, 1, vertical = false, lowLedge = true, foliage = false)
     }
@@ -613,7 +782,7 @@ class WallLyricTrail(private val clockNanos: () -> Long = System::nanoTime) {
         prune(query, budget, now)
         if (pausedAtNanos == null) {
             if (this.lineKey != lineKey) {
-                current?.let { retired.addLast(it.copy(retiredAtNanos = now, frozenSongMs = lastSongMs)) }
+                current?.let { retired.addLast(it.copy(retiredAtNanos = now, frozenSongMs = maxOf(lastSongMs, songMs))) }
                 this.lineKey = lineKey
                 current = null
                 if (probe.maxDistance > 0 && !content.main.isBlank()) {
@@ -632,6 +801,10 @@ class WallLyricTrail(private val clockNanos: () -> Long = System::nanoTime) {
         return current
     }
 
+    fun updateSongMs(songMs: Long) {
+        if (pausedAtNanos == null) lastSongMs = songMs
+    }
+
     fun tick(query: WallCellQuery, maxLines: Int) = prune(query, maxLines.coerceIn(1, 12), clockNanos())
 
     fun active(): WallPlacement? = current
@@ -646,6 +819,23 @@ class WallLyricTrail(private val clockNanos: () -> Long = System::nanoTime) {
 
     fun allVisible(): List<WallPlacement> =
         if (alpha > 0f) listOfNotNull(current) + retired + exiting else emptyList()
+
+    @JvmOverloads
+    fun exitAll(songMs: Long = lastSongMs): Int {
+        val now = clockNanos()
+        val frozen = maxOf(lastSongMs, songMs)
+        lastSongMs = frozen
+        val moved = (if (current != null) 1 else 0) + retired.size
+        current?.let {
+            exiting.addLast(it.copy(retiredAtNanos = it.retiredAtNanos ?: now, frozenSongMs = frozen, exitingAtNanos = now))
+        }
+        while (retired.isNotEmpty()) {
+            exiting.addLast(retired.removeFirst().copy(exitingAtNanos = now))
+        }
+        current = null
+        gapSinceNanos = null
+        return moved
+    }
 
     private fun exitOldest(now: Long) {
         exiting.addLast(retired.removeFirst().copy(exitingAtNanos = now))
@@ -673,6 +863,18 @@ class WallLyricTrail(private val clockNanos: () -> Long = System::nanoTime) {
         const val EXIT_ANIM_NANOS = 420_000_000L
         private const val GAP_NANOS = 16_000_000_000L
         private const val PAUSE_FADE_NANOS = 1_000_000_000L
+    }
+}
+
+private class CachedCellQuery(private val inner: WallCellQuery, private val limit: Int = 65_536) : WallCellQuery {
+    private val seen = HashMap<Long, WallCell>(4096)
+
+    override fun cell(x: Int, y: Int, z: Int): WallCell {
+        val key = (((x.toLong() and 0x3FFFFFFL) shl 38) or ((z.toLong() and 0x3FFFFFFL) shl 12) or (y.toLong() and 0xFFFL))
+        seen[key]?.let { return it }
+        val resolved = inner.cell(x, y, z)
+        if (seen.size < limit) seen[key] = resolved
+        return resolved
     }
 }
 
@@ -739,6 +941,11 @@ private fun blockOf(axis: Int, cell: Int): Int = when (axis) {
 private operator fun WallVec3.minus(other: WallVec3) = WallVec3(x - other.x, y - other.y, z - other.z)
 private operator fun WallVec3.div(value: Double) = WallVec3(x / value, y / value, z / value)
 private fun WallVec3.dot(other: WallVec3) = x * other.x + y * other.y + z * other.z
+private fun WallVec3.cross(other: WallVec3) = WallVec3(
+    y * other.z - z * other.y,
+    z * other.x - x * other.z,
+    x * other.y - y * other.x,
+)
 private fun WallVec3.length() = hypot(hypot(x, z), y)
 private fun WallVec3.unit() = length().takeIf { it > 0 && it.isFinite() }?.let { this / it }
 private fun String?.asAnnotation() = this?.trim()?.takeIf(String::isNotEmpty)?.replace(Regex("[\\r\\n]+"), " ")

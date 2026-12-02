@@ -255,7 +255,7 @@ internal class IslandPlayerCard {
 
         val sheet = lyricModule.playerLyrics(song)
         val lines = sheet?.lines
-        val index = sheet?.indexAt(snap.positionMs) ?: -1
+        val index = lyricModule.activeDisplayIndex(sheet, snap.positionMs, snap.durationMs)
         if (changed || lyrics !== lines || index != lyricIndex) {
             lyricIndex = index
             lyricSince = now

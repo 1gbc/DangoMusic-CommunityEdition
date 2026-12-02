@@ -54,7 +54,7 @@ class DynamicIslandModule : Module() {
     private val islandBackground = IntValue(0, HudBackground.entries.lastIndex, HudBackground.COVER.ordinal)
 
     @ModuleValue("Island layout", "Choose the Dynamic Island layout")
-    private val islandLayout = IntValue(STYLE_C, STYLE_PLAYER_CARD, STYLE_A)
+    private val islandLayout = IntValue(STYLE_C, STYLE_PLAYER_CARD, STYLE_PLAYER_CARD)
 
     @ModuleValue("Island font", "Choose a font for the Dynamic Island from the fonts folder or your system")
     private val islandFont = TextValue("")

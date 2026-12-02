@@ -42,6 +42,42 @@ public final class F1LyricsVisibilityCheck {
         toggleLyrics.invoke(lyrics);
         check(lyricStyle.getValue() == 4 && (Boolean) wallVisible.invoke(lyrics),
             "toggleLyrics restores STYLE_WALL = 4 from styleBeforeOff");
+
+        // Arbitrary multi-mode combinations (WALL + COCKPIT, WALL + WORLD + COCKPIT) & toggleLyrics restoration
+        Method worldVisible = noArgMethod(LyricsModule.class, "worldVisible");
+        Method sideVisible = noArgMethod(LyricsModule.class, "sideVisible");
+        Method lyricsHidden = noArgMethod(LyricsModule.class, "lyricsHidden");
+        Method toggleMode = Arrays.stream(LyricsModule.class.getDeclaredMethods())
+            .filter(it -> it.getName().split("\\$", 2)[0].equals("toggleMode"))
+            .findFirst().orElseThrow(() -> new AssertionError("Missing toggleMode"));
+        toggleMode.setAccessible(true);
+        Method clearModes = noArgMethod(LyricsModule.class, "clearModes");
+        Class<?> lyricModeClass = LyricsModule.LyricMode.class;
+        Object wallEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "WALL");
+        Object worldEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "WORLD");
+        Object cockpitEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "COCKPIT");
+
+        clearModes.invoke(lyrics);
+        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && !(Boolean) sideVisible.invoke(lyrics),
+            "clearModes turns off all lyric modes");
+        toggleMode.invoke(lyrics, wallEnum);
+        toggleMode.invoke(lyrics, cockpitEnum);
+        check((Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
+            "WALL + COCKPIT arbitrary combination works");
+        toggleMode.invoke(lyrics, worldEnum);
+        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
+            "WALL + WORLD + COCKPIT triple combination works");
+        toggleLyrics.invoke(lyrics);
+        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && !(Boolean) sideVisible.invoke(lyrics),
+            "toggleLyrics hides triple combination cleanly");
+        toggleLyrics.invoke(lyrics);
+        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
+            "toggleLyrics restores exact triple combination");
+        clearModes.invoke(lyrics);
+        lyrics.setEnabled(true);
+        check((Boolean) lyricsHidden.invoke(lyrics), "clearModes leaves lyricsHidden = true");
+        lyrics.setEnabled(false);
+
         lyricStyle.setValue(0);
 
         DynamicIslandModule island = new DynamicIslandModule();

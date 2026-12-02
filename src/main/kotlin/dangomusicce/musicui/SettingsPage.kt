@@ -23,13 +23,12 @@ import dangomusicce.music.NeteaseDiskCache
 import dangomusicce.module.values.ModuleValue
 import dangomusicce.music.MusicScreen
 import dangomusicce.platform.Keys
+import dangomusicce.platform.PlayerAction
 import dangomusicce.platform.allowedPlayerKey
-import dangomusicce.ui.GlassStyle
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.ShadowStyle
 import dangomusicce.ui.ShapeStyle
 import dangomusicce.ui.Theme
-import dangomusicce.ui.UiStyle
 import dangomusicce.ui.Vec2
 import dangomusicce.ui.VectorIcon
 import dangomusicce.utils.Color
@@ -42,13 +41,13 @@ import kotlin.math.roundToInt
  * 直接读写各模块的 @ModuleValue，改了立刻生效，ConfigManager 会自动存盘。
  */
 internal class SettingsPage(private val screen: MusicScreen, private val module: NeteaseMusicModule) {
-    private val islandPreviewBackdrop = HudBackdrop { ui.ctx }
     private val ui = screen.ui
+    private val islandPreviewBackdrop = HudBackdrop { ui.ctx }
 
-    private enum class Ctl { TOGGLE, SLIDER, KEY, LANGUAGE, COLOR, FONT, CHOICE, CACHE, BILIBILI, PRESET }
-    private enum class CacheAction { USAGE, OPEN, CLEAR }
+    private enum class Ctl { TOGGLE, SLIDER, KEY, LANGUAGE, COLOR, FONT, CHOICE, CACHE, BILIBILI, PRESET, LYRIC_STYLE_PICKER, LYRIC_MODE_TABS, ISLAND_LAYOUT_PICKER }
     private enum class BilibiliAction { STATUS, ROOM, RETRY, MOCK }
     private enum class LyricPreset(val label: String) {
+        WALL_PAINTED("Wall · Painted"),
         MINIMAL("Minimal"),
         WORLD_GLOW("3D Glow"),
         COCKPIT_GLASS("Cockpit Glass"),
@@ -74,6 +73,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
 
     fun enterDebugMode() {
         if (!canEnterDebugMode()) return
+        closeOverflow()
+        dismissTooltip()
         commitEdit()
         stopDrag()
         bindingKey = null
@@ -83,11 +84,14 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         closePicker()
         debugMode = true
         debugLastHudTab = null
+        lyricTabPillReady = false
+        lyricModeInitialized = false
         resetScroll()
     }
 
     fun exitDebugMode() {
         if (!debugMode) return
+        dismissTooltip()
         commitEdit()
         stopDrag()
         closeFontListNow()
@@ -95,6 +99,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         closePicker()
         debugMode = false
         debugLastHudTab = null
+        lyricTabPillReady = false
+        lyricModeInitialized = false
         resetScroll()
     }
 
@@ -110,24 +116,40 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val show: (() -> Boolean)? = null,
     )
 
-    /**
-     * owner：所属模块（模块关掉时整组变暗）；toggle：组标题右边显示模块总开关。
-     * [show]：不满足时整组收起（比如只用驾驶舱歌词时 3D 歌词的几组）；
-     * [dim]：不满足时整组变暗，标题旁边换成 [note] 说明原因
-     */
-    private class Section(val title: String?, val rows: List<Row>)
+    private class Section(
+        val title: String?, val rows: List<Row>, val isCollapsible: Boolean = false,
+    )
 
-    private class Group(
-        val title: String, val sub: String, val owner: Module, val toggle: Boolean, rows: List<Row>,
+    private data class Group(
+        val id: String, val label: String, val owner: Module, val sections: List<Section>,
+        val column: Int? = null,
+        val fullWidth: Boolean = false,
+        val disclosureCard: Boolean = false,
+        val bareCard: Boolean = false,
         val show: (() -> Boolean)? = null,
         val dim: (() -> Boolean)? = null,
         val note: (() -> String?)? = null,
-        val collapsible: Boolean = true,
-        val fullWidth: Boolean = false,
-        val sections: List<Section> = listOf(Section(null, rows)),
-        val tip: String? = null,
+        val titleOverride: (() -> String?)? = null,
     ) {
-        val key = owner.name to title
+        val title get() = titleOverride?.invoke() ?: label
+        fun sectionKey(index: Int) = id to index.toString()
+    }
+
+    private var selectedLyricConfigMode: LyricsModule.LyricMode? = null
+
+    private fun currentLyricConfigMode(lm: LyricsModule): LyricsModule.LyricMode? {
+        val active = lm.activeModes()
+        if (active.isEmpty()) return null
+        if (active.size == 1) return active.first()
+        val chosen = selectedLyricConfigMode?.takeIf { it in active } ?: active.first()
+        selectedLyricConfigMode = chosen
+        return chosen
+    }
+
+    private fun lyricModeIcon(mode: LyricsModule.LyricMode): SettingsIcons.DualLayerIcon = when (mode) {
+        LyricsModule.LyricMode.WALL -> SettingsIcons.wall
+        LyricsModule.LyricMode.WORLD -> SettingsIcons.floating3d
+        LyricsModule.LyricMode.COCKPIT -> SettingsIcons.cockpit
     }
 
     /** 用 ◀ ▶ 切换的选项：设置名 → 每个值的显示名（从最小值开始） */
@@ -140,7 +162,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         "requestHudBackground" to HudBackground.entries.map { it.label },
         "islandBackground" to HudBackground.entries.map { it.label },
         "neteaseInterfaceStyle" to listOf("NetEase classic style", "NetEase Apple style"),
-        "lyricStyle" to listOf("3D world lyrics", "Cockpit lyrics", "Both", "Hidden", "Wall lyrics"),
+        "lyricStyle" to listOf("Wall lyrics", "3D world lyrics", "Cockpit lyrics", "Hidden"),
         "wallLook" to listOf("Painted graffiti", "Holographic projection"),
         "wallFallback" to listOf("Float automatically", "Hide until a wall is available"),
         "worldLyricLayout" to listOf("Scattered", "Stanza blocks"),
@@ -148,10 +170,6 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         "sideColors" to listOf("Cover color", "Custom color", "Cover gradient", "Rainbow", "Aurora"),
         "shareQuality" to listOf("Standard (128k)", "Higher (192k)", "High (320k)"),
     )
-    private val choiceOrder = mapOf(
-        "lyricStyle" to listOf(0, 4, 1, 2, 3),
-    )
-
     /** 显示成百分比的选项 */
     private val percentKeys = setOf(
         "glowRadius", "posX", "posY", "danceSquash", "danceStretch", "inactiveVolume",
@@ -159,22 +177,24 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         "sideInertiaStrength",
     )
 
-    private enum class Tab(val label: String) {
-        GENERAL("General & Appearance"),
-        PLAYBACK("Playback & Audio"),
-        LYRICS("Lyrics"),
-        HUD("HUD & Overlay"),
-        SOCIAL("Fun & Multiplayer"),
-        HOTKEYS("Hotkeys"),
+    private enum class Tab(val label: String, val icon: VectorIcon) {
+        GENERAL("General & Appearance", SettingsIcons.gear),
+        PLAYBACK("Playback & Audio", SettingsIcons.speaker),
+        LYRICS("Lyrics", SettingsIcons.lyricsLines),
+        HUD("HUD & Requests", SettingsIcons.hudFrame),
+        SOCIAL("Multiplayer & Fun", SettingsIcons.users),
+        HOTKEYS("Hotkeys", SettingsIcons.keyboard),
     }
 
     private val tabs: List<List<Group>> by lazy { buildSettings() }
     private val expandedGroups get() = ScreenState.expandedSettingsGroups
     private val selectedTab get() = Tab.values()[ScreenState.settingsTab.coerceIn(0, Tab.values().lastIndex)]
 
-    private class SearchHit(val tab: Tab, val group: Group, val row: Row?) {
-        val label get() = row?.label ?: group.title
-        val visible get() = group.show?.invoke() != false && row?.show?.invoke() != false
+    private class SearchHit(val tab: Tab, val group: Group, val row: Row?, val sectionIndex: Int? = null) {
+        val section get() = sectionIndex?.let { group.sections[it] }
+        val label get() = row?.label ?: section?.title ?: group.title
+        val visible get() = group.show?.invoke() != false && row?.show?.invoke() != false &&
+            (row != null || section?.rows?.any { it.show?.invoke() != false } != false)
     }
 
     private var searchFocused = false
@@ -240,6 +260,18 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
 
 
     private val tabFade = Spring(210f, 24f, 1f)
+    private var lastModeTabsList: List<LyricsModule.LyricMode> = emptyList()
+    private val lyricTabPillX = Spring(340f, 26f, 0f)
+    private val lyricTabPillW = Spring(340f, 26f, 0f)
+    private var lyricTabPillReady = false
+    private var lastAnimatedLyricMode: LyricsModule.LyricMode? = null
+    private var lyricModeInitialized = false
+    private val lyricModeFade = Spring(220f, 24f, 1f)
+    private val lyricTileSpring = HashMap<Int, Spring>()
+    private val lyricModeAnimatedIds = setOf(
+        "lyric_layout", "lyric_appearance", "lyric_cockpit_layout",
+        "lyric_cockpit_appearance", "lyric_ktv", "lyric_world_tuning", "lyric_cockpit_tuning",
+    )
 
     /** 每个设置项的亮度（变暗 / 变亮的渐变） */
     private val rowFade = HashMap<Row, Spring>()
@@ -267,6 +299,9 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun beginFrame() {
+        overflowHits.clear()
+        hoveredLabel = null
+        railBounds = LayoutBounds()
         searchHits.clear()
         pickerHits.clear()
         fontHits.clear()
@@ -278,11 +313,16 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun closePage() {
+        closeOverflow()
+        dismissTooltip()
+        railScroll = 0f
         commitEdit()
         stopDrag()
         bindingKey = null
         debugMode = false
         debugLastHudTab = null
+        lyricTabPillReady = false
+        lyricModeInitialized = false
         blurSearch(clear = true)
         closeFontListNow()
         closeChoiceMenuNow()
@@ -297,6 +337,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         resetNoticeAt = null
         debugMode = false
         debugLastHudTab = null
+        lyricTabPillReady = false
+        lyricModeInitialized = false
         closeFontListNow()
         closeChoiceMenuNow()
         closePicker()
@@ -309,6 +351,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun scroll(wheel: Int) {
+        dismissTooltip()
+        if (overflowOpen) return
         if (choiceOpen && choicePanel.contains(ui.mx, ui.my)) {
             choiceScroll = (choiceScroll + (if (wheel > 0) -66f else 66f)).coerceIn(0f, choiceMaxScroll)
             return
@@ -321,6 +365,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun stopDrag() {
+        dismissTooltip()
         dragValue = null
     }
 
@@ -357,6 +402,9 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
 
     /** 点到别处时：收起快捷键录制和数值输入 */
     fun onClickElsewhere(hit: Hit?) {
+        dismissTooltip()
+        if (overflowOpen && (hit == null ||
+                hit.first !== overflowButton && overflowHits.none { it === hit.first })) closeOverflow()
         if (picker != null && (hit == null || pickerHits.none { it === hit.first })) closePicker()
         if (fontOpen && (hit == null || fontHits.none { it === hit.first })) fontOpen = false
         if (choiceOpen && (hit == null || choiceHits.none { it === hit.first })) choiceOpen = false
@@ -406,6 +454,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 val ctl = when {
                     k == "language" -> Ctl.LANGUAGE
                     k in setOf("lyricFont", "wallFont", "sideFont", "requestHudFont", "islandFont") || k.endsWith("MenuFont") -> Ctl.FONT
+                    k == "lyricStyle" -> Ctl.LYRIC_STYLE_PICKER
+                    k == "islandLayout" -> Ctl.ISLAND_LAYOUT_PICKER
                     k in choiceLabels -> Ctl.CHOICE
                     v is BooleanValue -> Ctl.TOGGLE
                     k == "openKey" || (k.startsWith("key") && v is IntValue) -> Ctl.KEY
@@ -441,14 +491,12 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val signed = { v: Any -> (v as FloatValue).value.roundToInt().let { if (it > 0) "+$it" else "$it" } }
 
         // ---------------------------------------------------------------- 歌词
-        // “歌词样式”是唯一的总开关：3D 世界 / 驾驶舱 / 两者 / 不显示；用不上的那几组整组收起
         val lm = mm.get(LyricsModule::class.java)
-        val style = lm.lyricStyle
-        val world = { style.value == 0 || style.value == 2 }
-        val wall = { style.value == 4 }
-        val worldOrWall = { world() || wall() }
-        val side = { style.value == 1 || style.value == 2 }
-        val anyLyrics = { style.value != 3 }
+        val world = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.WORLD }
+        val wall = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.WALL }
+        val worldOrWall = { wall() || world() }
+        val side = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.COCKPIT }
+        val anyLyrics = { lm.activeModes().isNotEmpty() }
         val colors = lm.lyricColors
         val ly = Src(
             lm,
@@ -467,7 +515,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             fmts = mapOf(
                 "spread" to degrees,
                 "glowRadius" to ::percent,
-                "wallScale" to ::percent,
+                "wallScale" to { v: Any ->
+                    val s = (v as FloatValue).value
+                    if (s <= 0.01f) I18n.text("Auto") else percent(v)
+                },
                 "wallMaxDistance" to { v: Any -> I18n.format("%s blocks", (v as IntValue).value) },
                 "danceSquash" to ::percent,
                 "danceStretch" to ::percent,
@@ -482,30 +533,35 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 // 拆分歌词改的是歌词数据本身（歌词页也受影响），不随样式收起
                 "translation" to anyLyrics, "autoContrast" to anyLyrics, "worldWhileHudHidden" to anyLyrics,
                 "lyricFont" to world, "wallFont" to wall,
-                "sideColor" to { lm.sideColors.value == 1 },
+                "wallScale" to wall, "wallLines" to wall, "wallMaxDistance" to wall,
+                "wallFallback" to wall, "wallLook" to wall, "wallWordPop" to wall,
+                "sidePosition" to side, "sideLines" to side, "sideTextSize" to side,
+                "sideFont" to side, "sideColors" to side, "sideGlow" to side, "sideGlass" to side,
+                "lyricColors" to worldOrWall, "distance" to world,
+                "sideColor" to { side() && lm.sideColors.value == 1 },
                 // 音译 3D 和驾驶舱都有；翻译的动画只有 3D 歌词有
                 "romanization" to anyLyrics, "translationAnimation" to world, "translationWiggle" to world,
-                "textColor" to { colors.value == 0 },
-                "translationColor" to { colors.value == 0 },
-                "rainbowSpeed" to { colors.value == 3 },
+                "textColor" to { worldOrWall() && colors.value == 0 },
+                "translationColor" to { worldOrWall() && colors.value == 0 },
+                "rainbowSpeed" to { worldOrWall() && colors.value == 3 },
                 // 转圈速度跟着"转圈"走（deps），总开关关了也要收起
                 "danceSpinSpeed" to bool(lm, "dance")::get,
                 // 文闪自己排版，只用一句：开着文闪（非 KTV）时收起句数与多行排版
                 "scale" to bool(lm, "textFlash").let { flash ->
-                    { lm.worldLyricLines.value <= 1 || (flash.get() && !lm.ktvMode.get()) }
+                    { world() && (lm.worldLyricLines.value <= 1 || (flash.get() && !lm.ktvMode.get())) }
                 },
                 "multiLineScale" to bool(lm, "textFlash").let { flash ->
-                    { lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+                    { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
                 },
-                "worldLyricLines" to bool(lm, "textFlash").let { flash -> { !flash.get() || lm.ktvMode.get() } },
+                "worldLyricLines" to bool(lm, "textFlash").let { flash -> { world() && (!flash.get() || lm.ktvMode.get()) } },
                 "worldLyricLayout" to bool(lm, "textFlash").let { flash ->
-                    { lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+                    { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
                 },
                 "stanzaTilt" to bool(lm, "textFlash").let { flash ->
-                    { lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+                    { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
                 },
                 "stanzaHideSung" to bool(lm, "textFlash").let { flash ->
-                    { lm.worldLyricLines.value >= 2 && lm.worldLyricLayout.value == 1 && (!flash.get() || lm.ktvMode.get()) }
+                    { world() && lm.worldLyricLines.value >= 2 && lm.worldLyricLayout.value == 1 && (!flash.get() || lm.ktvMode.get()) }
                 },
                 "ktvSungColor" to { lm.ktvMode.get() && lm.ktvLyricColors.value == 0 },
                 "sideGlowStrength" to { lm.sideGlow.get() || lm.sideTextGlow.get() },
@@ -516,46 +572,61 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         ly.left.remove("sideSmoothFont") // 合进了"驾驶舱字体"那一行
         ly.left.remove("worldMode")    // 由“歌词样式”统一管（旧存档里关着的话，启动时换算成“不显示”）
         ly.left.remove("styleBeforeOff") // 快捷键内部记的值
-        val lyrics = mutableListOf<Group>()
+        ly.left.remove("lyricModes")     // 由“歌词样式”多选图卡统一管理
+        ly.left.remove("modesBeforeOff") // 快捷键内部记的组合
+        fun rows(rows: List<Row>) = Section(null, rows)
+        fun disclosure(title: String, rows: List<Row>) = Section(title, rows, isCollapsible = true)
+        fun tuning(id: String, title: String, column: Int, show: () -> Boolean, vararg sections: Section) =
+            Group(id, title, lm, sections.toList(), column, disclosureCard = true, show = show)
+
         val worldF1 = ly.take(listOf("worldWhileHudHidden"))
         val presetRow = Row("Quick presets", "One-click lyric styles", Unit, Ctl.PRESET, null, { "" }, key = "lyricPreset")
-        lyrics += Group("Lyrics", "Style, translation & quick presets", lm, false,
-            ly.take(listOf("lyricStyle", "translation", "romanization")) + listOf(presetRow), collapsible = false)
-        val multiLineGroupShow = bool(lm, "textFlash").let { flash ->
-            { world() && lm.worldLyricLines.value >= 2 && (!flash.get() || lm.ktvMode.get()) }
+        val worldLayout = ly.take(listOf("scale", "distance", "worldLyricLines"))
+        val multiLineLayout = ly.take(listOf("multiLineScale", "worldLyricLayout", "stanzaTilt", "stanzaHideSung"))
+        val wallLayout = ly.take(listOf("wallScale", "wallLines", "wallMaxDistance", "wallFallback"))
+        val cockpitLayout = ly.take(listOf("sidePosition", "sideLines", "sideTextSize"))
+        val wallLook = ly.take(listOf("wallLook", "wallWordPop"))
+        val worldLook = ly.take(listOf("lyricFont", "wallFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed"))
+        val cockpitLook = ly.take(listOf("sideFont", "sideColors", "sideColor", "sideGlow", "sideGlass"))
+        val display = ly.take(listOf("translation", "romanization", "autoContrast", "splitLines"))
+        val modeTabsRow = Row("Lyric mode tabs", "", lm, Ctl.LYRIC_MODE_TABS, null, { "" }, key = "lyricModeTabs",
+            show = { lm.activeModes().size >= 2 })
+        val lyrics = mutableListOf(
+            Group("lyric_style", "Lyric style", lm, listOf(rows(ly.take(listOf("lyricStyle")))), fullWidth = true),
+            Group("lyric_mode_tabs", "Lyric mode tabs", lm, listOf(rows(listOf(modeTabsRow))), fullWidth = true,
+                bareCard = true),
+            Group("lyric_layout", "Layout", lm, listOf(rows(worldLayout + wallLayout), disclosure("Multi-line layout", multiLineLayout)), column = 0,
+                show = worldOrWall),
+            Group("lyric_appearance", "Appearance", lm, listOf(rows(wallLook + worldLook)), column = 1,
+                show = worldOrWall),
+            Group("lyric_cockpit_layout", "Layout", lm, listOf(rows(cockpitLayout)), column = 0,
+                show = side),
+            Group("lyric_cockpit_appearance", "Appearance", lm, listOf(rows(cockpitLook)), column = 1,
+                show = side),
+            Group("lyric_display", "Display & presets", lm, listOf(rows(display + presetRow)), column = 0),
+            tuning("lyric_ktv", "KTV", 1, worldOrWall, rows(ly.take(listOf(
+                "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
+            )))),
+            tuning("lyric_world_tuning", "3D tuning", 0, world,
+                Section("Placement", ly.take(listOf("stayOnScreen", "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread"))),
+                Section("Glow and motion", ly.take(listOf(
+                    "glow", "glowNightOnly", "glowStrength", "glowRadius", "wiggle", "wiggleFps", "wiggleAmount",
+                    "wordPop", "textFlash", "flashSize", "translationAnimation", "translationWiggle",
+                )))),
+            tuning("lyric_cockpit_tuning", "Cockpit tuning", 1, side,
+                Section("Geometry and movement", ly.take(listOf(
+                    "sideOffsetX", "sideOffsetY", "sideWidth", "sideLineSpacing", "sideTilt", "sidePitch", "sideItalic",
+                    "sideGuide", "sideInertia", "sideInertiaStrength",
+                ))),
+                Section("Text and glass", ly.take(listOf(
+                    "sideTint", "sideBrightness", "sideOpacity", "sideOtherLines", "sideTextGlow", "sideGlowStrength", "sideRefraction",
+                )))),
+        )
+        val danceSwitch = ly.take(listOf("dance")).map {
+            Row("Enable mob dance", it.desc, it.value, it.ctl, it.dep, it.fmt, it.scale, it.key, it.show)
         }
-        lyrics += Group("3D lyrics · Basic", "Font, colors and visibility", lm, false,
-            ly.take(listOf("scale", "multiLineScale", "distance", "worldLyricLines", "glow")),
-            show = world, collapsible = false)
-        lyrics += Group("Wall lyrics · Basic", "Wall scanning, trail and visual look", lm, false,
-            ly.take(listOf("wallScale", "wallLines", "wallMaxDistance", "wallLook", "wallFallback")),
-            show = wall, collapsible = false)
-        lyrics += Group("3D and wall lyrics · Font and colors", "Font, color palette and rainbow speed", lm, false,
-            ly.take(listOf("lyricFont", "wallFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed")),
-            show = worldOrWall, collapsible = false)
-        lyrics += Group("3D lyrics · Multi-line", "Layout, tilt and fade behavior", lm, false,
-            ly.take(listOf("worldLyricLayout", "stanzaTilt", "stanzaHideSung")),
-            show = multiLineGroupShow)
-        lyrics += Group("3D lyrics · Advanced", "Placement, glow and motion", lm, false, ly.take(listOf(
-            "stayOnScreen", "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread",
-            "glowNightOnly", "glowStrength", "glowRadius",
-            "wiggle", "wiggleFps", "wiggleAmount", "wordPop", "textFlash", "flashSize", "translationAnimation", "translationWiggle",
-        )), show = world)
-        lyrics += Group("3D and wall lyrics · KTV", "Word-by-word highlight and shadow", lm, false, ly.take(listOf(
-            "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
-        )), show = worldOrWall)
-        lyrics += Group("Cockpit lyrics · Basic", "Position, font and style", lm, false, ly.take(listOf(
-            "sidePosition", "sideFont", "sideLines", "sideTextSize", "sideColors", "sideColor", "sideGlow", "sideGlass",
-        )), show = side, collapsible = false,
-            tip = "Hold the HUD Mouse key (default Left Alt) to hover, scroll, and click any lyric line to seek")
-        lyrics += Group("Cockpit lyrics · Advanced", "Fine offsets, tilt, opacity and glass", lm, false, ly.take(listOf(
-            "sideOffsetX", "sideOffsetY", "sideWidth", "sideLineSpacing", "sideTilt", "sidePitch", "sideItalic",
-            "sideGuide", "sideInertia", "sideInertiaStrength",
-            "sideTint", "sideBrightness", "sideOpacity", "sideOtherLines", "sideTextGlow", "sideGlowStrength", "sideRefraction",
-        )), show = side)
-        lyrics += Group("Lyric processing", "Contrast and line splitting", lm, false, ly.take(listOf("autoContrast", "splitLines")))
-        val dance = ly.take(listOf("dance", "danceRadius", "danceSquash", "danceStretch", "danceSpin", "danceSpinSpeed", "danceAuto", "danceTap", "danceOffset"))
-        ly.take().let { if (it.isNotEmpty()) lyrics += Group("Other", "More", lm, false, it) }
+        val danceMotion = ly.take(listOf("danceRadius", "danceSquash", "danceStretch", "danceSpin", "danceSpinSpeed", "danceAuto", "danceTap", "danceOffset"))
+        ly.take().let { if (it.isNotEmpty()) lyrics += Group("lyric_other", "Other", lm, listOf(rows(it))) }
 
         // ---------------------------------------------------------------- 音乐与 HUD
         val original = bool(module, "originalAudio")
@@ -565,6 +636,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 "requestPosX" to ::percent, "requestPosY" to ::percent,
                 "requestHudTextSize" to { (it as IntValue).value.toString() + "%" },
                 "requestNoticeSeconds" to { I18n.format("%s s", (it as IntValue).value) }),
+            conds = mapOf("inactiveVolume" to { !module.inactiveAutoPause.get() }),
             // 原声模式绕过音量均衡，开着时均衡这一行收起
             shows = mapOf("normalize" to { !original.get() }))
         player.left.remove("shuffle")   // 随机播放用播放栏上的按钮就够了，设置页不再显示（状态照样保存）
@@ -581,12 +653,11 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             "islandAnimations" to { !islandModule.hasPlayerCardLayout },
         ))
         player.left.remove("volume") // Volume remains on the controls and is still persisted.
-        player.left.remove("inactiveAutoPause") // 合进「ESC 或后台时音量」同一行内显示
-        val playback = player.take(listOf("inactiveVolume", "originalAudio", "normalize", "playbackFades", "resumeSession"))
-        val environment = player.take(listOf("envAudio", "envRain", "envStrength"))
-        val looks = player.take(listOf("language", "collapseSettingsOnClose"))
+        val playback = player.take(listOf("inactiveAutoPause", "inactiveVolume", "originalAudio", "normalize", "playbackFades", "resumeSession"))
+        val environment = player.take(listOf("envAudio", "envRain", "envStrength", "envRays"))
+        val playerRows = player.take(listOf("language", "collapseSettingsOnClose", "songCommentsEnabled"))
         val neteaseLooks = player.take(listOf(
-            "neteaseInterfaceStyle", "neteaseMenuTextSize", "neteaseMenuFont", "neteasePlayerBarSize", "songCommentsEnabled",
+            "neteaseInterfaceStyle", "neteaseMenuTextSize", "neteaseMenuFont", "neteasePlayerBarSize",
         ))
         val appleLooks = player.take(listOf("appleSidebarStyle", "appleMenuTextSize", "appleMenuFont", "applePlayerBarSize"))
         val islandF1 = island.take(listOf("islandWhileHudHidden"))
@@ -595,22 +666,18 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val f1Rows = worldF1.map { it.withLabel("Lyrics") } +
             islandF1.map { it.withLabel("Dynamic Island") } +
             requestF1.map { it.withLabel("Bilibili song requests") }
-        val advanced = player.take(listOf("audioOutput", "audioBuffer", "envRays")) + listOf(
-            Row("Cache usage", "NetEase audio stored on disk", CacheAction.USAGE, Ctl.CACHE, null, { "" }),
-            Row("Open cache folder", "Open the NetEase audio cache location", CacheAction.OPEN, Ctl.CACHE, null, { "" }),
-            Row("Clear cache", "Remove downloaded NetEase audio from disk", CacheAction.CLEAR, Ctl.CACHE, null, { "" }),
-        )
+        val output = player.take(listOf("audioOutput", "audioBuffer")) +
+            Row("Cache usage", "NetEase audio stored on disk", Unit, Ctl.CACHE, null, { "" }, key = "cacheUsage")
         val generalGroups = listOf(
-            Group("General", "Language and behavior", module, false, looks, collapsible = false),
-            Group("NetEase interface settings", "Player menu appearance", module, false, neteaseLooks),
-            Group("Apple Music interface settings", "Player menu appearance", module, false, appleLooks),
-            Group("F1 hidden HUD visibility", "Choose what stays visible when pressing F1", module, false, f1Rows),
+            Group("general_player", "Player", module, listOf(rows(playerRows)), column = 0),
+            Group("general_interface", "Interface", module,
+                listOf(Section("NetEase", neteaseLooks), Section("Apple Music", appleLooks)), column = 1),
         )
         val playbackGroups = listOf(
-            Group("Playback", "Core audio behavior", module, false, playback, collapsible = false),
-            Group("Environment audio", "Sound around you", module, false, environment,
-                dim = { original.get() }, note = { if (original.get()) "Off while Original audio is on" else null }),
-            Group("Output, buffering & cache", "Audio device and NetEase disk cache", module, false, advanced),
+            Group("audio_playback", "Playback", module, listOf(rows(playback)), column = 0),
+            Group("audio_environment", "Environment audio", module, listOf(rows(environment)), column = 1,
+                dim = original::get, note = { if (original.get()) "Original audio is on" else null }),
+            Group("audio_output", "Output & cache", module, listOf(rows(output)), column = 1),
         )
         val requestFunction = player.take(listOf("bilibiliRequests", "bilibiliMock")) + listOf(
             Row("Bilibili connection", "", BilibiliAction.STATUS, Ctl.BILIBILI, null, { "" },
@@ -627,21 +694,23 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             "requestHudAutoHeight", "requestHudFont", "requestHudTextSize", "requestHudTextColor",
             "requestPosX", "requestPosY", "requestHudLocked",
         ))
+        val islandSwitch = Row("Enable Dynamic Island", "Show the Dynamic Island over the game", islandModule,
+            Ctl.TOGGLE, null, { "" }, key = "islandEnabled")
+        val islandMain = island.take(listOf("islandLayout", "islandBackground", "islandFont", "scale", "islandAnimations"))
+        val islandPosition = island.take(listOf("posX", "posY", "islandLocked"))
         val hudGroups = listOf(
-            Group("Dynamic Island", "Top status and lyric capsule", islandModule, true, island.take(listOf(
-                "islandLayout", "islandBackground", "islandFont",
-                "scale", "posX", "posY", "islandLocked", "islandAnimations",
-            )) + island.take(), collapsible = false,
-                tip = "Unlock position and hold the HUD Mouse key (default Left Alt) to drag the Island"),
-            Group("Bilibili song requests", "Live danmaku and request queue", module, false, emptyList(),
-                tip = "Hold the HUD Mouse key (default Left Alt) to reorder queue, play early, or remove tracks",
-                sections = listOf(
-                    Section("Requests and connection", requestFunction),
-                    Section("Appearance and position", requestAppearance),
-                )),
+            Group("hud_island", "Dynamic Island", islandModule,
+                listOf(rows(listOf(islandSwitch) + islandMain + island.take()), disclosure("Position", islandPosition)), column = 0),
+            Group("hud_f1", "When F1 hides the game HUD", module, listOf(rows(f1Rows)), column = 1),
+            Group("hud_requests", "Bilibili song requests", module,
+                listOf(rows(requestFunction), disclosure("Request card appearance", requestAppearance)), column = 1),
         )
-        val hotkeys = listOf(Group("Hotkeys", "Click, then press a key · Backspace clears",
-            module, false, player.take(), collapsible = false))
+        val hudKeys = player.take(listOf("openKey", "keyLyrics", "keyBilibiliRequests"))
+        val playbackKeys = player.take(listOf("keyPause", "keyPrev", "keyNext", "keyStop", "keyVolUp", "keyVolDown"))
+        val hotkeys = listOf(
+            Group("keys_hud", "Player & HUD", module, listOf(rows(hudKeys)), column = 0),
+            Group("keys_playback", "Playback controls", module, listOf(rows(playbackKeys + player.take())), column = 1),
+        )
 
         // ---------------------------------------------------------------- 多人
         val nearbyModule = mm.get(NearbyModule::class.java)
@@ -651,108 +720,102 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             deps = mapOf("resumeAfterGroup" to "groupTakeover"),
             // 音质对附近共享和听歌房共享都有效，两个都关着时收起
             shows = mapOf("shareQuality" to { shareMusic.get() || shareGroup.get() }))
-        val socialGroups = mutableListOf(
-            Group("Dance", "Mobs on the beat", lm, false, dance),
-            Group("Nearby music", "Players within the server radius", nearbyModule, false,
-                nearby.take(listOf("shareMusic", "shareQuality", "hearNearby")), collapsible = false),
-            Group("Nearby lyrics", "Line projection over the host", nearbyModule, false,
-                nearby.take(listOf("shareLyrics", "seeLyrics")),
-                note = {
-                    when {
-                        style.value == 3 -> "Lyric style is set to Hidden"
-                        side() -> "Others' lyrics show in your cockpit list"
-                        else -> null
-                    }
-                }),
-            Group("Music group", "Distance-free listening", nearbyModule, false,
-                nearby.take(listOf("shareGroup", "groupTakeover", "resumeAfterGroup"))),
+        nearby.left.remove("hearGroup") // Listening is controlled by joining or leaving the room.
+        val socialGroups = listOf(
+            Group("social_nearby", "Nearby sharing", nearbyModule, listOf(rows(
+                nearby.take(listOf("shareMusic", "shareQuality", "hearNearby", "shareLyrics", "seeLyrics"))
+                    .map { if (it.key == "shareQuality") it.withLabel("Shared stream quality") else it },
+            )), column = 0, note = {
+                when {
+                    lm.lyricsHidden() -> "Lyric style is set to Hidden"
+                    lm.sideVisible() -> "Others' lyrics show in your cockpit list"
+                    else -> null
+                }
+            }),
+            Group("social_rooms", "Listening rooms", nearbyModule,
+                listOf(rows(nearby.take(listOf("shareGroup", "groupTakeover", "resumeAfterGroup")) + nearby.take())), column = 1),
+            Group("social_dance", "Mob dance", lm, listOf(rows(danceSwitch), disclosure("Motion & timing", danceMotion)), column = 0),
         )
-        // 收听听歌房由进出房间决定，不再单独给开关；“在房间里放歌时共享”只在这里保留一份（听歌房页面不再重复）
-        nearby.left.remove("hearGroup")
-        nearby.take().let { if (it.isNotEmpty()) socialGroups += Group("Other", "More", nearbyModule, false, it) }
         return listOf(generalGroups, playbackGroups, lyrics, hudGroups, socialGroups, hotkeys)
     }
 
     // ---------------------------------------------------------------- 绘制
 
     fun draw(page: LayoutBounds) {
-        val names = Tab.values().map { I18n.text(it.label) }
-        val debugLabel = I18n.text("Debug mode")
-        val debugWidth = ui.width(debugLabel, 11f, Theme.FONT_SEMIBOLD) + 22f
-        val resetLabel = I18n.text(if (System.currentTimeMillis() < resetArmedUntil) "Click again to confirm" else "Reset all")
-        val resetWidth = (ui.width(resetLabel, 11f, Theme.FONT_SEMIBOLD) + 22f).coerceAtMost(page.width * 0.40f)
-        val exportLabel = I18n.text("Export settings")
-        val exportWidth = (ui.width(exportLabel, 11f, Theme.FONT_SEMIBOLD) + 22f).coerceAtMost(page.width * 0.32f)
-        val actionsWidth = debugWidth + exportWidth + resetWidth + 12f
-        val available = page.width - actionsWidth - 10f
-        val stackedHeader = available < 136f
-        val headerBottom = page.y + if (stackedHeader) 60f else 30f
-        val twoPane = page.width >= 480f
-        val railW = if (twoPane) 148f else 0f
-        val compactTabs = page.width < 300f
-        val tabStep = if (compactTabs) 28f else 32f
-        val preferredTabWidth = names.maxOf { ui.width(it, 11.5f, Theme.FONT_SEMIBOLD) } + 20f
-        val tabsPerRow = if (compactTabs) 2 else (page.width / preferredTabWidth).toInt().coerceIn(1, names.size)
-        val tabRows = if (twoPane) 0 else (names.size + tabsPerRow - 1) / tabsPerRow
-        val bodyTop = headerBottom + 8f
-        val top = if (twoPane) bodyTop else bodyTop + tabRows * tabStep + 6f
+        val names = Tab.entries.map { I18n.text(it.label) }
+        val bodyTop = page.y + 38f
+        val showRail = page.width >= 480f
+        val railWidth = 154f
+        val tabsPerRow = if (page.width < 380f) 2 else 3
+        val tabStep = 28f
+        val top = if (showRail) bodyTop else bodyTop + ((names.size + tabsPerRow - 1) / tabsPerRow) * tabStep + 6f
+        val bottom = page.bottom - ui.bottomInset
 
         ui.headerAnim {
-            drawSearchField(LayoutBounds(page.x, page.y + 2f,
-                if (stackedHeader) page.width else minOf(280f, available), 24f))
-            val btnY = page.y + if (stackedHeader) 30f else 2f
-            val reset = LayoutBounds(page.right - resetWidth, btnY, resetWidth, 24f)
-            val export = LayoutBounds(reset.x - exportWidth - 6f, btnY, exportWidth, 24f)
-            val debugBtn = LayoutBounds(export.x - debugWidth - 6f, btnY, debugWidth, 24f)
-            drawDebugButton(debugBtn, debugLabel)
-            drawHeaderButton(export, exportLabel, enabled = !exporting, action = ::exportSettings)
-            drawResetButton(reset, resetLabel)
-            if (twoPane) {
-                drawCategoryRail(LayoutBounds(page.x, bodyTop, railW, (page.bottom - bodyTop - ui.bottomInset).coerceAtLeast(40f)), names)
-            } else {
-                drawTabs(page, bodyTop, names, tabsPerRow, tabStep)
-            }
+            drawSearchField(LayoutBounds(page.x, page.y + 2f, minOf(260f, (page.width - 42f).coerceAtLeast(0f)), 26f))
+            drawOverflowButton(LayoutBounds(page.right - 26f, page.y + 2f, 26f, 26f))
+        }
+        if (showRail) {
+            drawCategoryRail(LayoutBounds(page.x, bodyTop, railWidth, (bottom - bodyTop).coerceAtLeast(0f)), names)
+        } else {
+            drawTabs(page, bodyTop, names, tabsPerRow, tabStep)
         }
 
-        val contentX = if (twoPane) page.x + railW + 12f else page.x
-        val contentW = (page.right - contentX).coerceAtLeast(160f)
-        val view = LayoutBounds(contentX, top, contentW, (page.bottom - top).coerceAtLeast(0f))
-        area = view
+        val contentX = if (showRail) page.x + railWidth + 14f else page.x
+        val view = LayoutBounds(contentX, top, (page.right - contentX).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f))
         val placed = place(tabs[selectedTab.ordinal], view)
+        drawSettingsList(view, placed, I18n.text(selectedTab.label))
+        drawResetNotice(page, top)
+        drawExportNotice(page, top)
+        drawPresetNotice(page, top)
+        drawSettingsPopups(view)
+        drawSearchResults(page)
+        drawOverflowMenu(page)
+        drawTooltip(view)
+    }
+
+    private fun drawSettingsList(view: LayoutBounds, placed: List<Placed>, title: String? = null) {
+        area = view
         val contentH = placed.maxOfOrNull { it.y + it.h } ?: 0f
-        maxScroll = max(0f, contentH + ui.bottomInset - view.height)
+        maxScroll = max(0f, contentH + 8f - view.height)
         alignSearchHit(placed)
         target = target.coerceIn(0f, maxScroll)
         pos = pos.coerceIn(0f, maxScroll)
+        if (view.height <= 0f || view.width <= 0f) return
 
+        val modeP = if (placed.any { it.g.id in lyricModeAnimatedIds }) lyricModeFade.tick(1f).coerceIn(0f, 1f) else 1f
         ui.beginClip(view)
-        ui.shifted(0f, 0f, tabFade.tick(1f).coerceIn(0f, 1f)) {
-            placed.forEachIndexed { index, p ->
+        ui.shifted(0f, 0f, if (debugMode) 1f else tabFade.tick(1f).coerceIn(0f, 1f)) {
+            if (title != null) {
+                ui.text(ui.trim(title, view.width, 16f, Theme.FONT_SEMIBOLD), view.x, view.y + 3f - pos,
+                    16f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
+            }
+            for (p in placed) {
                 val bounds = LayoutBounds(view.x + p.x, view.y + p.y - pos, p.width, p.h)
-                if (p.vis >= 0.02f && bounds.bottom > view.y && bounds.y < view.bottom) {
-                    ui.itemAnim(index) { drawGroup(bounds, p, view) }
+                if (bounds.bottom > view.y && bounds.y < view.bottom) {
+                    if (p.g.id in lyricModeAnimatedIds && modeP < 0.999f) {
+                        ui.shifted(0f, (1f - modeP) * 9f, modeP) { drawGroup(bounds, p, view) }
+                    } else {
+                        drawGroup(bounds, p, view)
+                    }
                 }
             }
         }
         ui.endClip()
-
-        // 滚动条（只显示位置）
-        if (maxScroll > 0f && contentH > 0f) {
-            val trackHeight = (view.height - ui.bottomInset).coerceAtLeast(0f)
-            val th = max(30f, trackHeight * trackHeight / contentH).coerceAtMost(trackHeight)
-            val ty = view.y + (trackHeight - th) * (pos / maxScroll)
-            ui.ctx.drawShape(LayoutBounds(view.right - 4f, ty, 4f, th), ShapeStyle(Color(1f, 1f, 1f, 0.30f), 2f))
+        if (maxScroll > 0f) {
+            val th = (view.height * view.height / (contentH + 8f)).coerceAtLeast(28f).coerceAtMost(view.height)
+            val ty = view.y + (view.height - th) * (pos / maxScroll)
+            val barX = if (debugMode) view.right + 4f else view.right + 5f
+            ui.ctx.drawShape(LayoutBounds(barX, ty, 3f, th), ShapeStyle(Color(1f, 1f, 1f, 0.28f), 1.5f))
         }
-        drawResetNotice(page, top)
-        drawExportNotice(page, top)
-        drawPresetNotice(page, top)
+    }
+
+    private fun drawSettingsPopups(view: LayoutBounds) {
         if (picker != null || fontChoice != null || choiceRow != null) ui.mt.flush(ui.scale)
         drawPicker(view)
         drawFontList(view)
         drawChoiceMenu(view)
-        drawSearchResults(page)
     }
-
 
     private fun drawSearchField(bounds: LayoutBounds) {
         searchRect = bounds
@@ -761,6 +824,8 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     private fun focusSearch() {
+        closeOverflow()
+        dismissTooltip()
         commitEdit()
         stopDrag()
         bindingKey = null
@@ -794,18 +859,22 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val matches = mutableListOf<Pair<SearchHit, Int>>()
         for (tab in Tab.entries) {
             for (group in tabs[tab.ordinal]) {
-                fun consider(row: Row?) {
-                    val hit = SearchHit(tab, group, row)
-                    val description = row?.desc ?: group.sub
+                if (group.bareCard) continue
+                fun consider(row: Row?, sectionIndex: Int? = null) {
+                    val hit = SearchHit(tab, group, row, sectionIndex)
+                    val description = row?.desc.orEmpty()
                     val choices = row?.let { choiceLabels[it.key] }.orEmpty()
-                    val detail = (listOf(description, hit.label, group.title, tab.label) + choices)
+                    val detail = (listOf(description, hit.label, group.title, hit.section?.title.orEmpty(), tab.label) + choices)
                         .flatMap { listOf(it, I18n.text(it)) }.distinct().joinToString(" ")
                     val rank = SettingsSearchRank.score(searchQuery, I18n.text(hit.label),
                         detail, I18n.text(group.title), I18n.text(tab.label))
                     if (rank >= 0) matches += hit to (rank + if (hit.visible) 2 else 0)
                 }
                 consider(null)
-                for (section in group.sections) for (row in section.rows) consider(row)
+                for ((index, section) in group.sections.withIndex()) {
+                    if (section.title != null) consider(null, index)
+                    for (row in section.rows) consider(row, index)
+                }
             }
         }
         searchResults = matches.sortedByDescending { it.second }.map { it.first }
@@ -865,21 +934,57 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         ui.card(bounds, Theme.CARD, radius)
     }
 
+    private fun lyricModeFor(hit: SearchHit): LyricsModule.LyricMode? {
+        if (hit.tab != Tab.LYRICS) return null
+        val lm = DangoMusic.instance.moduleManager.get(LyricsModule::class.java)
+        return when {
+            hit.group.id in setOf("lyric_cockpit_layout", "lyric_cockpit_appearance", "lyric_cockpit_tuning") ->
+                LyricsModule.LyricMode.COCKPIT
+            hit.group.id == "lyric_world_tuning" -> LyricsModule.LyricMode.WORLD
+            hit.row != null -> when {
+                hit.row.key.startsWith("wall") -> LyricsModule.LyricMode.WALL
+                hit.row.key.startsWith("side") -> LyricsModule.LyricMode.COCKPIT
+                hit.row.key in setOf(
+                    "scale", "multiLineScale", "distance", "worldLyricLines", "worldLyricLayout", "stanzaTilt",
+                    "stanzaHideSung", "lyricFont", "translationAnimation", "translationWiggle", "wordPop",
+                    "textFlash", "flashSize", "glow", "glowNightOnly", "glowStrength", "glowRadius",
+                    "wiggle", "wiggleFps", "wiggleAmount", "stayOnScreen", "facePlayer", "keepAway",
+                    "aboveGround", "avoidBlocks", "spread",
+                ) -> LyricsModule.LyricMode.WORLD
+                hit.row.key in setOf(
+                    "lyricColors", "textColor", "translationColor", "rainbowSpeed", "ktvMode", "ktvInstrumental",
+                    "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
+                ) -> {
+                    val cur = currentLyricConfigMode(lm)
+                    if (cur == LyricsModule.LyricMode.WALL || cur == LyricsModule.LyricMode.WORLD) cur
+                    else if (lm.wallVisible()) LyricsModule.LyricMode.WALL
+                    else LyricsModule.LyricMode.WORLD
+                }
+                else -> null
+            }
+            else -> null
+        }
+    }
+
     private fun revealSearchHit(hit: SearchHit) {
         blurSearch(clear = true)
-        ScreenState.settingsTab = hit.tab.ordinal
+        switchTab(hit.tab.ordinal)
+        lyricModeFor(hit)?.let { targetMode ->
+            val lm = DangoMusic.instance.moduleManager.get(LyricsModule::class.java)
+            if (lm.isModeEnabled(targetMode)) selectedLyricConfigMode = targetMode
+        }
         val destination = when {
             hit.visible -> hit
             hit.group.show?.invoke() != false -> SearchHit(hit.tab, hit.group, null)
             else -> tabs[hit.tab.ordinal].firstOrNull { it.show?.invoke() != false }
                 ?.let { SearchHit(hit.tab, it, null) } ?: return
         }
-        if (destination.group.collapsible) expandedGroups.add(destination.group.key)
-        groupVis.getOrPut(destination.group) { Spring(240f, 28f, 1f) }.apply { x = 1f; v = 0f }
-        for (section in destination.group.sections) for (row in section.rows) {
-            val visible = if (row.show?.invoke() != false) 1f else 0f
-            rowVis.getOrPut(row) { Spring(260f, 30f, visible) }.apply { x = visible; v = 0f }
+        if (destination.group.disclosureCard) expandedGroups.add(destination.group.sectionKey(-1))
+        val sectionIndex = destination.sectionIndex
+        if (sectionIndex != null && destination.section?.isCollapsible == true) {
+            expandedGroups.add(destination.group.sectionKey(sectionIndex))
         }
+        for (section in destination.group.sections) for (row in section.rows) rowVis.remove(row)
         pendingSearch = destination
         highlightedSearch = destination
         searchHighlightUntil = System.nanoTime() + 1_800_000_000L
@@ -890,12 +995,15 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         pendingSearch = null
         val group = placed.firstOrNull { it.g === hit.group } ?: return
         var y = group.y
-        val section = hit.row?.let { row -> group.sections.firstOrNull { row in it.section.rows } }
+        val section = group.sections.firstOrNull { it.index == hit.sectionIndex }
         if (section != null) {
-            y += headH + group.tipH + section.y + section.heading
-            for (row in section.section.rows) {
-                if (row === hit.row) break
-                y += rowHeight(row, section.width) * (rowVis[row]?.x ?: 0f).coerceIn(0f, 1f)
+            y += group.labelH + section.y
+            if (hit.row != null) {
+                y += section.heading
+                for (row in section.rows) {
+                    if (row.row === hit.row) break
+                    y += row.height * row.visibility
+                }
             }
         }
         target = (y - 10f).coerceIn(0f, maxScroll)
@@ -903,6 +1011,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun searchClick(x: Int, y: Int): Boolean {
+        dismissTooltip()
         if (searchRect.contains(x, y)) {
             focusSearch()
             return true
@@ -916,7 +1025,13 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun scrollSearch(wheel: Int, x: Int, y: Int): Boolean {
-        if (!searchFocused || !searchPopup.contains(x, y)) return false
+        dismissTooltip()
+        if (overflowOpen) return true
+        if (!searchFocused || !searchPopup.contains(x, y)) {
+            if (!railBounds.contains(x, y)) return false
+            railScroll = (railScroll + if (wheel > 0) -32f else 32f).coerceIn(0f, railMaxScroll)
+            return true
+        }
         val maxOffset = (searchResults.size - searchVisibleRows).coerceAtLeast(0)
         searchOffset = (searchOffset + if (wheel > 0) -1 else 1).coerceIn(0, maxOffset)
         selectedSearch = selectedSearch.coerceIn(searchOffset, searchOffset + searchVisibleRows - 1)
@@ -1123,59 +1238,101 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         ui.hits.addAll(0, hits)
     }
 
-    private val gap = 12f
-    private val rowH = 46f
-    private val headH = 40f
+    private val rowH get() = if (debugMode) 34f else 38f
+    private val cardGap = 14f
+    private val disclosureH = 38f
+    private val rowInset = 12f
+    private val rowSeparator = Color(1f, 1f, 1f, 0.065f)
 
-    private class PlacedSection(val section: Section, val x: Float, val y: Float, val width: Float, val heading: Float)
+    private class PlacedRow(val row: Row, val height: Float, val visibility: Float)
+    private class PlacedSection(
+        val index: Int, val rows: List<PlacedRow>, val y: Float, val heading: Float, val open: Boolean,
+    )
     private class Placed(
-        val g: Group, val x: Float, val y: Float, val width: Float, val h: Float, val vis: Float,
-        val tipH: Float, val sections: List<PlacedSection>,
+        val g: Group, val x: Float, val y: Float, val width: Float, val h: Float,
+        val labelH: Float, val sections: List<PlacedSection>,
     )
 
-    private val groupVis = HashMap<Group, Spring>()
     private val rowVis = HashMap<Row, Spring>()
 
-    private fun place(groups: List<Group>, view: LayoutBounds): List<Placed> {
-        val width = (view.width - 10f).coerceAtLeast(0f)
-        val inner = (width - 28f).coerceAtLeast(0f)
-        var cursorY = 0f
-        return groups.mapNotNull { g ->
-            val shown = g.show?.invoke() != false
-            val vis = groupVis.getOrPut(g) { Spring(240f, 28f, if (shown) 1f else 0f) }
-                .tick(if (shown) 1f else 0f).coerceIn(0f, 1f)
-            val expanded = shown && (!g.collapsible || g.key in expandedGroups)
-            val tipOpen = expanded && g.tip != null
-            val tipH = if (tipOpen) 30f else 0f
-            var rows = 0f
-            val sections = g.sections.map { section ->
-                var height = 0f
-                for (r in section.rows) {
-                    val on = expanded && r.show?.invoke() != false
-                    height += rowVis.getOrPut(r) { Spring(260f, 30f, if (on) 1f else 0f) }
-                        .tick(if (on) 1f else 0f).coerceIn(0f, 1f) * rowHeight(r, inner)
+    private fun syncLyricModeTransition(groups: List<Group>) {
+        if (groups.none { it.id == "lyric_style" }) return
+        val lm = DangoMusic.instance.moduleManager.get(LyricsModule::class.java)
+        val currentMode = currentLyricConfigMode(lm)
+        if (!lyricModeInitialized) {
+            lyricModeInitialized = true
+            lastAnimatedLyricMode = currentMode
+            lyricModeFade.x = 1f
+            lyricModeFade.v = 0f
+            return
+        }
+        if (currentMode != lastAnimatedLyricMode) {
+            lastAnimatedLyricMode = currentMode
+            lyricModeFade.x = 0f
+            lyricModeFade.v = 0f
+            for (g in groups) {
+                if (g.id == "lyric_layout" || g.id == "lyric_appearance") {
+                    for (section in g.sections) for (row in section.rows) rowVis.remove(row)
                 }
-                val heading = if (section.title == null) 0f else
-                    26f * (section.rows.firstOrNull()?.let { rowVis[it]?.x } ?: 0f).coerceIn(0f, 1f)
-                val placed = PlacedSection(section, 0f, rows, inner, heading)
-                rows += height + heading
-                placed
             }
-            if (vis < 0.02f && rows < 0.02f) return@mapNotNull null
-            val height = (headH + 6f) * vis + tipH + rows
-            val y = cursorY
-            cursorY += height + gap * vis
-            Placed(g, 0f, y, width, height, vis, tipH, sections)
+        }
+    }
+
+    private fun place(groups: List<Group>, view: LayoutBounds): List<Placed> {
+        syncLyricModeTransition(groups)
+        val width = view.width.coerceAtLeast(0f)
+        val twoColumns = !debugMode && width >= 680f
+        val colWidth = if (twoColumns) (width - cardGap) / 2f else width
+        val cursor = FloatArray(2) { if (debugMode) 0f else 32f }
+        return groups.filter { it.show?.invoke() != false }.mapNotNull { g ->
+            val spans = twoColumns && g.fullWidth
+            val column = if (!twoColumns || spans) 0 else
+                g.column?.coerceIn(0, 1) ?: if (cursor[0] <= cursor[1]) 0 else 1
+            val groupWidth = if (spans) width else colWidth
+            val labelH = if (g.disclosureCard || g.bareCard) 0f else 22f
+            var height = if (g.disclosureCard) disclosureH else 0f
+            val cardOpen = !g.disclosureCard || g.sectionKey(-1) in expandedGroups
+            val sections = g.sections.mapIndexedNotNull { index, section ->
+                val open = cardOpen && (!section.isCollapsible || g.sectionKey(index) in expandedGroups)
+                val rows = section.rows.mapNotNull { row ->
+                    val shown = open && row.show?.invoke() != false
+                    val goal = if (shown) 1f else 0f
+                    val visibility = rowVis.getOrPut(row) { Spring(260f, 30f, goal) }.tick(goal).coerceIn(0f, 1f)
+                    if (visibility < 0.005f) null else PlacedRow(row, rowHeight(row), visibility)
+                }
+                val heading = when {
+                    section.isCollapsible && cardOpen && section.rows.any { it.show?.invoke() != false } -> disclosureH
+                    section.title != null && rows.isNotEmpty() -> 25f * rows.maxOf { it.visibility }
+                    else -> 0f
+                }
+                if (rows.isEmpty() && heading == 0f) return@mapIndexedNotNull null
+                PlacedSection(index, rows, height, heading, open).also {
+                    height += heading + rows.sumOf { (it.height * it.visibility).toDouble() }.toFloat()
+                }
+            }
+            if (g.bareCard && sections.isEmpty()) {
+                lyricTabPillReady = false
+                return@mapNotNull null
+            }
+            val gapScale = if (g.bareCard) (sections.firstOrNull()?.rows?.firstOrNull()?.visibility ?: 0f) else 1f
+            val y = if (spans) maxOf(cursor[0], cursor[1]) else cursor[column]
+            cursor[column] = y + labelH + height + cardGap * gapScale
+            if (spans) cursor[1] = cursor[0]
+            Placed(g, column * (colWidth + cardGap), y, groupWidth, labelH + height, labelH, sections)
         }
     }
 
     private fun switchTab(index: Int) {
+        closeOverflow()
+        dismissTooltip()
         if (index == selectedTab.ordinal) return
         commitEdit()
         clearCacheUntil = 0L
         ScreenState.settingsTab = index
         tabFade.x = 0f
         tabFade.v = 0f
+        lyricTabPillReady = false
+        lyricModeInitialized = false
         resetScroll()
         bindingKey = null
         closeFontListNow()
@@ -1183,29 +1340,44 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         closePicker()
     }
 
+    private var railBounds = LayoutBounds()
+    private var railScroll = 0f
+    private var railMaxScroll = 0f
+
     private fun drawCategoryRail(rail: LayoutBounds, names: List<String>) {
-        ui.card(rail, Theme.CARD.copy(a = Theme.CARD.a * 0.65f), 12f)
-        val itemH = 34f
-        val itemGap = 4f
-        var y = rail.y + 8f
+        if (rail.height <= 0f) return
+        val itemH = 32f
+        val dividerH = 9f
+        railMaxScroll = (12f + names.size * itemH + 2f * dividerH - rail.height).coerceAtLeast(0f)
+        railScroll = railScroll.coerceIn(0f, railMaxScroll)
+        val card = rail
+        railBounds = card
+        ui.card(card, Color(1f, 1f, 1f, 0.035f), 12f)
+        ui.beginClip(card)
+        var y = card.y + 6f - railScroll
         names.forEachIndexed { index, name ->
-            if (y + itemH > rail.bottom) return@forEachIndexed
-            val b = LayoutBounds(rail.x + 6f, y, rail.width - 12f, itemH)
-            val active = index == selectedTab.ordinal
-            val hovered = ui.hover(b)
-            if (active) {
-                ui.card(b, accent.copy(a = 0.16f), 8f)
-                ui.ctx.drawShape(LayoutBounds(b.x + 2f, b.y + 7f, 3f, b.height - 14f), ShapeStyle(accent, 1.5f))
-            } else if (hovered) {
-                ui.card(b, Theme.CARD_HOVER, 8f)
+            val tab = Tab.entries[index]
+            val b = LayoutBounds(card.x + 6f, y, card.width - 12f, itemH)
+            val hit = b.intersect(card)
+            val active = tab == selectedTab
+            if (hit.height > 0f) {
+                if (active || ui.hover(hit)) ui.card(b, Color(1f, 1f, 1f, if (active) 0.11f else 0.06f), 7f)
+                val color = if (active) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY
+                val font = if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM
+                PlayerIcons.draw(ui.ctx, tab.icon, b.x + 15f, b.y + itemH / 2f, 14f, color)
+                val labelWidth = b.width - 35f
+                val size = (11.5f * labelWidth / ui.width(name, 11.5f, font).coerceAtLeast(1f)).coerceIn(10f, 11.5f)
+                val label = ui.trim(name, labelWidth, size, font)
+                ui.text(label, b.x + 28f, b.y + (itemH - size) / 2f, size, color, font)
+                ui.hits += hit to { switchTab(index) }
             }
-            val label = ui.trim(name, b.width - 22f, 11.5f, if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM)
-            ui.text(label, b.x + 12f, b.y + (b.height - 10.5f) / 2f, 11.5f,
-                if (active) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY,
-                if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM)
-            ui.hits += b to { switchTab(index) }
-            y += itemH + itemGap
+            y += itemH
+            if (tab == Tab.PLAYBACK || tab == Tab.SOCIAL) {
+                drawSeparator(card.copy(y = y + (dividerH - 1f) / 2f))
+                y += dividerH
+            }
         }
+        ui.endClip()
     }
 
     private fun drawTabs(page: LayoutBounds, top: Float, names: List<String>, perRow: Int, step: Float) {
@@ -1217,7 +1389,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 val index = row * perRow + column
                 val b = LayoutBounds(bar.x + 4f + column * width, bar.y + 4f, width, bar.height - 8f)
                 val active = index == selectedTab.ordinal
-                if (active || ui.hover(b)) ui.card(b, if (active) accent else Theme.CARD_HOVER, 8f)
+                if (active || ui.hover(b)) ui.card(b, if (active) Color(1f, 1f, 1f, 0.11f) else Theme.CARD_HOVER, 8f)
                 val label = ui.trim(name, b.width - 10f, 11.5f, Theme.FONT_SEMIBOLD)
                 val labelWidth = ui.width(label, 11.5f, Theme.FONT_SEMIBOLD)
                 ui.text(label, b.x + (b.width - labelWidth) / 2f, b.y + (b.height - 10f) / 2f, 11.5f,
@@ -1228,40 +1400,33 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     private fun isModified(r: Row): Boolean = when (val v = r.value) {
+        is Module -> if (r.ctl == Ctl.LYRIC_MODE_TABS) false else v.enabled != v.enabledByDefault
         is BooleanValue -> v.get() != v.default
-        is IntValue -> if (r.ctl == Ctl.LANGUAGE) false else v.value != v.default
+        is IntValue -> when (r.ctl) {
+            Ctl.LANGUAGE -> false
+            Ctl.LYRIC_STYLE_PICKER -> {
+                val lm = DangoMusic.instance.moduleManager.get(LyricsModule::class.java)
+                lm.activeModes() != lm.defaultModes()
+            }
+            else -> v.value != v.default
+        }
         is FloatValue -> kotlin.math.abs(v.value - v.default) > 1e-4f
         is ColorValue -> v.value != (v.default and 0xFFFFFF)
         is FontChoice -> v.font.value != v.font.default || (v.smooth != null && v.smooth.get() != v.smooth.default)
         else -> false
     }
 
-    private fun groupModifiedCount(g: Group): Int {
-        var count = if (g.toggle && g.owner.enabled != g.owner.enabledByDefault) 1 else 0
-        for (section in g.sections) for (r in section.rows) {
-            if (isModified(r)) count++
-        }
-        return count
-    }
-
-    private fun groupRowCount(g: Group): Int = g.sections.sumOf { section ->
-        section.rows.count { it.show?.invoke() != false }
-    }
+    private fun groupModifiedCount(g: Group): Int = g.sections.sumOf { section -> section.rows.count(::isModified) }
 
     private fun supportsRowReset(g: Group, r: Row): Boolean = when (r.key) {
         "posX", "posY", "requestHudWidth", "requestHudHeight", "requestPosX", "requestPosY" -> true
-        "scale" -> g.title == "Dynamic Island"
+        "scale" -> g.id == "hud_island"
         else -> false
     }
 
     private fun resetSingleRow(r: Row) {
         commitEdit()
-        when (val v = r.value) {
-            is BooleanValue -> v.reset()
-            is IntValue -> v.reset()
-            is FloatValue -> v.reset()
-            is ColorValue -> v.reset()
-        }
+        resetSetting(r)
     }
 
     private fun resetGroup(g: Group) {
@@ -1270,267 +1435,266 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         closeFontListNow()
         closeChoiceMenuNow()
         bindingKey = null
-        if (g.toggle && g.owner.enabled != g.owner.enabledByDefault) g.owner.enabled = g.owner.enabledByDefault
-        for (section in g.sections) for (r in section.rows) {
-            when (val v = r.value) {
-                is BooleanValue -> v.reset()
-                is IntValue -> when (r.ctl) {
-                    Ctl.LANGUAGE -> Unit
-                    Ctl.KEY -> module.resetKeyBinding(v)
-                    else -> v.reset()
-                }
-                is FloatValue -> v.reset()
-                is ColorValue -> v.reset()
-                is FontChoice -> {
-                    v.font.reset()
-                    v.smooth?.reset()
-                }
+        for (section in g.sections) for (r in section.rows) resetSetting(r)
+        if (g.id == "lyric_display" || g.id == "lyric_style") lastAppliedPreset = null
+        presetAppliedNotice = TimedNotice(I18n.text("Group reset to defaults"))
+    }
+
+    private fun resetSetting(r: Row) {
+        when (val v = r.value) {
+            is Module -> if (r.ctl != Ctl.LYRIC_MODE_TABS) v.enabled = v.enabledByDefault
+            is BooleanValue -> v.reset()
+            is IntValue -> when (r.ctl) {
+                Ctl.LANGUAGE -> Unit
+                Ctl.LYRIC_STYLE_PICKER -> DangoMusic.instance.moduleManager.get(LyricsModule::class.java).resetLyricModes()
+                Ctl.KEY -> module.resetKeyBinding(v)
+                else -> v.reset()
+            }
+            is FloatValue -> v.reset()
+            is ColorValue -> v.reset()
+            is FontChoice -> {
+                v.font.reset()
+                v.smooth?.reset()
             }
         }
-        presetAppliedNotice = TimedNotice(I18n.text("Group reset to defaults"))
     }
 
     private fun drawGroup(b: LayoutBounds, p: Placed, clip: LayoutBounds) {
         val g = p.g
-        val ctx = ui.ctx
-        // 整组出现 / 收起时一起淡入淡出（平方：收起时先淡掉，再让出位置）
-        val groupAlpha = p.vis * p.vis
-        val fadedGroup = groupAlpha < 0.999f
-        if (fadedGroup) ctx.pushOpacity(groupAlpha)
-        try {
-            ui.card(b, Theme.CARD, 14f)
-            val selected = highlightedSearch
-            if (selected?.group === g && selected.row == null && System.nanoTime() < searchHighlightUntil) {
-                ui.card(b.copy(height = headH), accent.copy(a = 0.18f), 10f)
+        val card = LayoutBounds(b.x, b.y + p.labelH, b.width, b.height - p.labelH)
+        if (g.bareCard) {
+            drawGroupRows(card, p, clip, null)
+            return
+        }
+        ui.ctx.drawShape(card, ShapeStyle(Color(1f, 1f, 1f, 0.055f), 10f, 1f, Color(1f, 1f, 1f, 0.08f)))
+        val heading = b.copy(height = if (g.disclosureCard) disclosureH else p.labelH - 6f)
+        val highlight = highlightedSearch?.takeIf { it.group === g && System.nanoTime() < searchHighlightUntil }
+        if (highlight != null && highlight.sectionIndex == null && highlight.row == null) ui.card(heading, accent.copy(a = 0.18f), 7f)
+        val resetPadding = drawGroupReset(g, heading, clip)
+        if (g.disclosureCard) {
+            drawDisclosure(heading, g.title, g.sectionKey(-1), clip, resetPadding)
+        } else {
+            val note = g.note?.invoke()?.let(I18n::text)
+            val available = (heading.width - 6f - resetPadding).coerceAtLeast(0f)
+            val titleWidth = if (note == null) available else available * 0.57f
+            val title = ui.trim(I18n.text(g.title), titleWidth, 12f, Theme.FONT_SEMIBOLD)
+            ui.text(title, heading.x + 2f, heading.y + 1f, 12f, Theme.TEXT_SECONDARY, Theme.FONT_SEMIBOLD)
+            if (note != null) {
+                val titleEnd = ui.width(title, 12f, Theme.FONT_SEMIBOLD) + 8f
+                val shown = ui.trim(note, (available - titleEnd).coerceAtLeast(0f), 10f)
+                ui.text(shown, heading.x + 2f + available - ui.width(shown, 10f), heading.y + 2f, 10f, Theme.TEXT_TERTIARY)
             }
-            val x = b.x + 14f
-            val iw = b.width - 28f
-            val visible = g.show?.invoke() != false
-            val modCount = groupModifiedCount(g)
-            val open = !g.collapsible || g.key in expandedGroups
-            val arrowWidth = if (g.collapsible) 24f else 0f
-            val switchWidth = if (g.toggle) ui.switchWidth + 10f else 0f
-            val resetLabel = I18n.text("Reset")
-            val resetBtnW = if (modCount > 0 && visible) ui.width(resetLabel, 10f, Theme.FONT_MEDIUM) + 14f else 0f
-            val resetGap = if (resetBtnW > 0f) 8f else 0f
-            val badgeText = if (g.collapsible && !open) {
-                if (modCount > 0) I18n.format("%d modified", modCount) else I18n.format("%d items", groupRowCount(g))
-            } else ""
-            val badgeW = if (badgeText.isNotEmpty()) ui.width(badgeText, 9.5f, Theme.FONT_MEDIUM) + 12f else 0f
-            val badgeGap = if (badgeW > 0f) 6f else 0f
-            val rightReserved = arrowWidth + switchWidth + resetBtnW + resetGap + badgeW + badgeGap
+        }
 
-            val title = ui.trim(I18n.text(g.title), (iw - rightReserved - 3f).coerceAtLeast(0f), 13f, Theme.FONT_SEMIBOLD)
-            val titleW = ui.width(title, 13f, Theme.FONT_SEMIBOLD)
-            ui.text(title, x, b.y + 15f, 13f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
-            // 有说明（比如“已合并进灵动岛”）时代替副标题，说明这组为什么用不上
-            val note = g.note?.invoke()
-            val subW = iw - titleW - 8f - rightReserved
-            if (subW > 20f) {
-                ui.text(ui.trim(I18n.text(note ?: g.sub), subW, 10f), x + titleW + 8f, b.y + 16.5f, 10f,
-                    if (note != null) Theme.TEXT_SECONDARY else Theme.TEXT_TERTIARY)
-            }
-            var rightEdge = b.right - 14f
-            if (g.collapsible && visible) {
-                val arrow = LayoutBounds(rightEdge - arrowWidth, b.y + 8f, arrowWidth, 24f)
-                val header = LayoutBounds(b.x, b.y, (b.width - rightReserved - 14f).coerceAtLeast(0f), headH)
-                val action = {
-                    if (!expandedGroups.add(g.key)) {
-                        expandedGroups.remove(g.key)
-                        clearCacheUntil = 0L
-                        commitEdit()
-                        closeFontListNow()
-                        closeChoiceMenuNow()
-                        closePicker()
-                        stopDrag()
-                    }
-                    Unit
+        drawGroupRows(card, p, clip, highlight)
+    }
+
+    private fun drawGroupRows(card: LayoutBounds, p: Placed, clip: LayoutBounds, highlight: SearchHit?) {
+        val g = p.g
+        for (section in p.sections) {
+            val data = g.sections[section.index]
+            var y = card.y + section.y
+            if (section.heading > 0f) {
+                val bounds = LayoutBounds(card.x, y, card.width, section.heading)
+                if (section.y > 0f) drawSeparator(bounds)
+                if (highlight != null && highlight.sectionIndex == section.index && highlight.row == null) ui.card(bounds, accent.copy(a = 0.18f), 7f)
+                val title = data.title.orEmpty()
+                if (data.isCollapsible && section.heading == disclosureH) {
+                    drawDisclosure(bounds, title, g.sectionKey(section.index), clip)
+                } else {
+                    ui.text(ui.trim(I18n.text(title), bounds.width - rowInset * 2f, 11f, Theme.FONT_SEMIBOLD),
+                        bounds.x + rowInset, y + 8f, 11f, Theme.TEXT_SECONDARY, Theme.FONT_SEMIBOLD)
                 }
-                if (ui.hover(arrow) || ui.hover(header)) ui.card(arrow, Theme.CARD_HOVER, 7f)
-                Theme.drawChevron(ctx, arrow.x + arrow.width / 2f, arrow.y + arrow.height / 2f, 8f,
-                    if (open) 90f else 0f, Theme.TEXT_SECONDARY)
-                ui.hits += header.intersect(clip) to action
-                ui.hits += arrow.intersect(clip) to action
-                rightEdge -= arrowWidth + 4f
+                y += section.heading
             }
-            if (g.toggle && visible) {
-                ui.toggleSwitch(LayoutBounds(rightEdge - ui.switchWidth, b.y + 10f, ui.switchWidth, 20f),
-                    g.owner.enabled, clip, key = g.owner, accent = accent) { g.owner.enabled = !g.owner.enabled }
-                rightEdge -= ui.switchWidth + 8f
+            for ((index, placedRow) in section.rows.withIndex()) {
+                val row = placedRow.row
+                val bounds = LayoutBounds(card.x, y, card.width, placedRow.height)
+                val visibleBounds = bounds.copy(height = placedRow.height * placedRow.visibility)
+                y = visibleBounds.bottom
+                if (visibleBounds.bottom <= clip.y || bounds.y >= clip.bottom) continue
+                val appear = ((placedRow.visibility - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                if (appear <= 0f) continue
+                val rowClip = visibleBounds.intersect(clip)
+                val animating = placedRow.visibility < 0.999f
+                if (animating) ui.beginClip(rowClip)
+                try {
+                    if (bounds.y > card.y && (index > 0 || section.heading == 0f || data.isCollapsible)) drawSeparator(bounds)
+                    if (highlight?.row === row) ui.card(bounds, accent.copy(a = 0.18f), 7f)
+                    val dimmed = (!g.owner.enabled && row.value !== g.owner) || g.dim?.invoke() == true || row.dep?.invoke() == false
+                    val opacity = if (dimmed) 0.4f else 1f
+                    val alpha = rowFade.getOrPut(row) { Spring(170f, 26f, opacity) }.tick(opacity).coerceIn(0.4f, 1f)
+                    val interactive = section.open && row.show?.invoke() != false && !animating
+                    val hitClip = if (interactive) rowClip else LayoutBounds()
+                    ui.shifted(0f, 0f, alpha * appear) { drawRow(bounds, row, hitClip, supportsRowReset(g, row)) }
+                } finally {
+                    if (animating) ui.beginClip(clip)
+                }
             }
-            if (badgeW > 0f) {
-                val badgeBox = LayoutBounds(rightEdge - badgeW, b.y + 11f, badgeW, 18f)
-                ui.card(badgeBox, if (modCount > 0) accent.copy(a = 0.16f) else Theme.CARD_HOVER, 9f)
-                ui.text(badgeText, badgeBox.x + 6f, badgeBox.y + 4.5f, 9.5f,
-                    if (modCount > 0) Theme.TEXT_PRIMARY else Theme.TEXT_TERTIARY, Theme.FONT_MEDIUM)
-                rightEdge -= badgeW + badgeGap
-            }
-            if (resetBtnW > 0f) {
-                val resetBox = LayoutBounds(rightEdge - resetBtnW, b.y + 10f, resetBtnW, 20f)
-                ui.card(resetBox, if (ui.hover(resetBox)) Theme.CARD_HOVER else Theme.CARD, 6f)
-                ui.text(resetLabel, resetBox.x + 7f, resetBox.y + 5f, 10f, Theme.TEXT_SECONDARY, Theme.FONT_MEDIUM)
-                ui.hits += resetBox.intersect(clip) to { resetGroup(g) }
-            }
-            if (p.tipH > 0f && g.tip != null) {
-                val tipBox = LayoutBounds(x, b.y + headH, iw, 24f)
-                ui.card(tipBox, accent.copy(a = 0.10f), 6f)
-                ctx.drawShape(LayoutBounds(tipBox.x + 2f, tipBox.y + 5f, 2f, 14f), ShapeStyle(accent, 1f))
-                val tipText = ui.trim(I18n.text(g.tip), iw - 18f, 10f)
-                ui.text(tipText, tipBox.x + 10f, tipBox.y + 7f, 10f, Theme.TEXT_SECONDARY)
-            }
-            for (section in p.sections) drawGroupRows(g, section, x, b.y + headH + p.tipH, clip, visible)
-        } finally {
-            if (fadedGroup) ctx.popOpacity()
         }
     }
 
-    private fun drawGroupRows(g: Group, section: PlacedSection, left: Float, top: Float, clip: LayoutBounds, visible: Boolean) {
-        val ctx = ui.ctx
-        val x = left + section.x
-        val iw = section.width
-        var y = top + section.y
-        section.section.title?.takeIf { section.heading > 12f }?.let { title ->
-            ctx.pushOpacity((section.heading - 12f) / 14f)
-            ui.text(ui.trim(I18n.text(title), iw, 11f, Theme.FONT_SEMIBOLD),
-                x, y + 7f, 11f, Theme.TEXT_SECONDARY, Theme.FONT_SEMIBOLD)
-            ctx.popOpacity()
-        }
-        y += section.heading
-        val groupDim = !g.owner.enabled || g.dim?.invoke() == true
-        for (r in section.section.rows) {
-            val rv = rowVis[r]?.x ?: 1f
-            if (rv < 0.02f) continue
-            val rowHeight = rowHeight(r, iw)
-            // 依赖的开关 / 整个模块关掉时变暗：渐变过去，不是一下子变
-            val dim = groupDim || (r.dep != null && !r.dep.invoke())
-            val target = if (dim) 0.4f else 1f
-            val alpha = rowFade.getOrPut(r) { Spring(170f, 26f, target) }.tick(target).coerceIn(0.4f, 1f)
-            // 展开 / 收起：位置先让出来，字再淡入；还没完全展开的行不接受点击
-            val appear = ((rv - 0.4f) / 0.6f).coerceIn(0f, 1f)
-            val a = alpha * appear
-            if (a > 0.01f) {
-                val faded = a < 0.999f
-                if (faded) ctx.pushOpacity(a)
-                val keep = ui.hits.size
-                try {
-                    val bounds = LayoutBounds(x, y, iw, rowHeight)
-                    if (highlightedSearch?.row === r && System.nanoTime() < searchHighlightUntil) {
-                        ui.card(bounds, accent.copy(a = 0.18f), 8f)
-                    }
-                    ctx.drawShape(bounds.copy(height = 1f), ShapeStyle(Theme.SEPARATOR))
-                    drawRow(bounds, r, clip, allowRowReset = supportsRowReset(g, r))
-                } finally {
-                    if (faded) ctx.popOpacity()
-                }
-                if (!visible || (g.collapsible && g.key !in expandedGroups) || r.show?.invoke() == false || rv < 0.9f) {
-                    while (ui.hits.size > keep) ui.hits.removeAt(ui.hits.size - 1)
-                }
+    private fun drawSeparator(b: LayoutBounds) {
+        ui.ctx.drawShape(LayoutBounds(b.x + rowInset, b.y, (b.width - 2f * rowInset).coerceAtLeast(0f), 1f),
+            ShapeStyle(rowSeparator))
+    }
+
+    private fun drawGroupReset(g: Group, heading: LayoutBounds, clip: LayoutBounds): Float {
+        if (g.id == "lyric_style" || (g.disclosureCard && g.sectionKey(-1) !in expandedGroups) || groupModifiedCount(g) == 0) return 0f
+        val label = I18n.text("Reset")
+        val width = ui.width(label, 10f, Theme.FONT_MEDIUM) + 12f
+        val rightInset = if (g.disclosureCard) 26f else 0f
+        val b = LayoutBounds(heading.right - width - rightInset, heading.y, width, heading.height)
+        val hit = b.intersect(clip)
+        val hovered = ui.hover(hit)
+        if (hovered) ui.card(b, Theme.CARD_HOVER, 5f)
+        ui.text(label, b.x + 6f, b.y + (b.height - 10f) / 2f, 10f,
+            if (hovered) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, Theme.FONT_MEDIUM)
+        ui.hits += hit to { resetGroup(g) }
+        return width + 4f
+    }
+
+    private fun drawDisclosure(b: LayoutBounds, title: String, key: Pair<String, String>, clip: LayoutBounds, reserved: Float = 0f) {
+        val open = key in expandedGroups
+        val hit = b.intersect(clip)
+        if (hit.height > 0f && ui.hover(hit)) ui.card(b, Color(1f, 1f, 1f, 0.04f), 8f)
+        val cy = b.y + b.height / 2f
+        ui.text(ui.trim(I18n.text(title), (b.width - 36f - reserved).coerceAtLeast(0f), 12f, Theme.FONT_MEDIUM),
+            b.x + rowInset, cy - 6f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        Theme.drawChevron(ui.ctx, b.right - 16f, cy, 8f, if (open) 90f else 0f, Theme.TEXT_SECONDARY)
+        if (hit.height <= 0f) return
+        ui.hits += hit to {
+            if (!expandedGroups.add(key)) {
+                expandedGroups.remove(key)
+                commitEdit()
+                closeFontListNow()
+                closeChoiceMenuNow()
+                closePicker()
+                stopDrag()
             }
-            y += rowHeight * rv
+            Unit
         }
     }
 
     private fun preferredControlWidth(r: Row, width: Float): Float = when (r.ctl) {
-            Ctl.TOGGLE -> ui.switchWidth
-            Ctl.SLIDER -> 166f
-            Ctl.KEY -> (width * 0.4f).coerceIn(130f, 260f)
-            Ctl.LANGUAGE -> 142f
-            Ctl.COLOR -> 92f
-            Ctl.FONT -> 166f
-            Ctl.CHOICE -> {
-                val labels = choiceLabels[r.key]
-                if (labels != null && labels.size <= 3) (width * 0.46f).coerceIn(144f, 240f) else 156f
-            }
-            Ctl.CACHE -> if (r.value == CacheAction.USAGE) 210f else 144f
-            Ctl.BILIBILI -> (width * 0.48f).coerceIn(118f, 250f)
-            Ctl.PRESET -> 156f
+        Ctl.TOGGLE -> ui.switchWidth
+        Ctl.SLIDER -> if (debugMode) 108f else 126f
+        Ctl.KEY -> (width * 0.4f).coerceIn(116f, 220f)
+        Ctl.LANGUAGE -> 132f
+        Ctl.COLOR -> 86f
+        Ctl.FONT -> if (debugMode) 110f else 138f
+        Ctl.CHOICE -> {
+            val labels = choiceLabels.getValue(r.key)
+            if (labels.size <= 3) (width * 0.50f).coerceIn(108f, 220f) else 128f
+        }
+        Ctl.CACHE -> (width * 0.76f).coerceAtMost(285f)
+        Ctl.BILIBILI -> (width * 0.44f).coerceIn(100f, 220f)
+        Ctl.PRESET -> 128f
+        Ctl.LYRIC_STYLE_PICKER, Ctl.LYRIC_MODE_TABS, Ctl.ISLAND_LAYOUT_PICKER -> width
     }
 
-    private fun rowHeight(r: Row, width: Float): Float {
-        if (r.key == "inactiveVolume") {
-            return if (width >= preferredControlWidth(r, width) + 76f) 66f else 88f
-        }
-        return if (width >= preferredControlWidth(r, width) + 76f) rowH else if (r.desc.isEmpty()) 54f else 68f
+    private fun lockedReason(r: Row): String? = when {
+        r.key == "inactiveVolume" && module.inactiveAutoPause.get() ->
+            "Auto-pause is on; turn it off to adjust paused/background volume instead"
+        (r.key == "facePlayer" || r.key == "keepAway") && module.lyrics()?.staysOnScreen() == true ->
+            "Required while Stay on screen is enabled"
+        else -> null
     }
 
-    private fun drawRow(b: LayoutBounds, r: Row, clip: LayoutBounds, allowRowReset: Boolean = false) {
-        val ctlW = preferredControlWidth(r, b.width).coerceAtMost(b.width.coerceAtLeast(0f))
-        val stacked = if (r.key == "inactiveVolume") b.height > 66f else b.height > rowH
-        val hasIslandPreview = r.key == "islandLayout" || r.key == "islandBackground"
-        val forcedLyricPosition = (r.key == "facePlayer" || r.key == "keepAway") &&
-            module.lyrics()?.staysOnScreen() == true
-        val resetLead = if (allowRowReset) 22f else 0f
-        if (allowRowReset) {
-            val modified = isModified(r)
-            val rb = LayoutBounds(b.x, b.y + 8f, 18f, 18f)
-            val hovered = modified && ui.hover(rb)
-            ui.ctx.drawShape(rb, ShapeStyle(
-                when {
-                    hovered -> Theme.CARD_HOVER
-                    modified -> Theme.CARD
-                    else -> Color(1f, 1f, 1f, 0.03f)
-                }, 5f,
-            ))
-            val iconColor = when {
-                hovered -> accent
-                modified -> Theme.TEXT_PRIMARY
-                else -> Theme.TEXT_TERTIARY.copy(a = 0.35f)
+    private fun rowHeight(r: Row): Float = when (r.ctl) {
+        Ctl.LYRIC_STYLE_PICKER -> {
+            val total = LyricsModule.LyricMode.entries.size + 1
+            val cols = if (debugMode) minOf(4, total) else if (total <= 5) total else minOf(4, (total + 1) / 2)
+            val rows = (total + cols - 1) / cols
+            val tileH = if (debugMode) 42f else 66f
+            val gap = if (debugMode) 3f else 6f
+            val inset = if (debugMode) 3f else 7f
+            rows * tileH + (rows - 1) * gap + 2f * inset
+        }
+        Ctl.LYRIC_MODE_TABS -> if (debugMode) 26f else 30f
+        Ctl.ISLAND_LAYOUT_PICKER -> 54f
+        else -> rowH
+    }
+
+    private fun drawRow(b: LayoutBounds, r: Row, clip: LayoutBounds, allowRowReset: Boolean) {
+        if (r.ctl == Ctl.LYRIC_STYLE_PICKER || r.ctl == Ctl.ISLAND_LAYOUT_PICKER) {
+            drawVisualPicker(b, r, clip)
+            return
+        }
+        if (r.ctl == Ctl.LYRIC_MODE_TABS) {
+            drawLyricModeTabs(b, r.value as LyricsModule, clip)
+            return
+        }
+        val inner = LayoutBounds(b.x + rowInset, b.y, (b.width - rowInset * 2f).coerceAtLeast(0f), b.height)
+        if (inner.width <= 0f) return
+        val maxControlWidth = inner.width - minOf(62f, inner.width * 0.27f)
+        val ctlW = preferredControlWidth(r, inner.width).coerceAtMost(maxControlWidth)
+        val cy = b.y + b.height / 2f
+        val cx = inner.right - ctlW
+        val reason = lockedReason(r)
+        val rowHit = b.intersect(clip)
+        val showReset = allowRowReset && isModified(r) && ui.hover(rowHit) && cx - inner.x >= 42f
+        val resetTarget = if (showReset) 1f else 0f
+        val resetAlpha = if (allowRowReset) resetFade.getOrPut(r) { Spring(220f, 26f, resetTarget) }
+            .tick(resetTarget).coerceIn(0f, 1f) else 0f
+        val textX = inner.x + 22f * resetAlpha
+        val material = r.key == "islandBackground" || r.key == "requestHudBackground"
+        val showSwatch = material && cx - textX >= 92f
+        val labelEnd = minOf(cx - 8f - (if (showSwatch) 36f else 0f), b.right - 8f)
+        val lane = LayoutBounds(textX, b.y, (labelEnd - textX).coerceAtLeast(0f), b.height).intersect(clip)
+        val textW = (labelEnd - textX - (if (reason == null) 0f else 16f)).coerceAtLeast(0f)
+        val label = ui.trim(I18n.text(r.label), textW, 12f, Theme.FONT_MEDIUM)
+        val labelWidth = ui.width(label, 12f, Theme.FONT_MEDIUM)
+        ui.text(label, textX, cy - 6f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        if (reason != null && labelEnd - textX >= 16f) {
+            PlayerIcons.draw(ui.ctx, SettingsIcons.lock, textX + labelWidth + 9f, cy, 11f, Theme.TEXT_SECONDARY)
+        }
+        if (resetAlpha > 0.02f) {
+            val reset = LayoutBounds(inner.x, cy - 9f, 18f, 18f)
+            val hit = reset.intersect(clip)
+            val hot = showReset && ui.hover(hit)
+            ui.shifted(0f, 0f, resetAlpha) {
+                if (hot) ui.card(reset, Theme.CARD_HOVER, 5f)
+                PlayerIcons.draw(ui.ctx, rowResetIcon, reset.x + 9f, cy, 11f,
+                    if (hot) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY)
             }
-            PlayerIcons.draw(ui.ctx, rowResetIcon, rb.x + rb.width / 2f, rb.y + rb.height / 2f, 10.5f, iconColor)
-            if (modified) ui.hits += rb.intersect(clip) to { resetSingleRow(r) }
+            if (showReset) ui.hits += hit to { resetSingleRow(r) }
         }
-        val textX = b.x + resetLead
-        val textW = ((if (stacked) b.width else b.width - ctlW - 14f) - resetLead -
-            (if (hasIslandPreview && (stacked && b.width >= 136f || !stacked && b.width - ctlW >= 144f)) 54f else 0f))
-            .coerceAtLeast(0f)
-        ui.text(ui.trim(I18n.text(r.label), textW, 12f, Theme.FONT_MEDIUM), textX, b.y + 10f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
-        val descSize = maxOf(9.5f, (9f / ui.scale).coerceAtMost(12f))
-        val description = when {
-            forcedLyricPosition -> "Required while Stay on screen is enabled"
-            r.key == "inactiveVolume" && module.inactiveAutoPause.get() ->
-                "Auto-pause is on; turn it off to adjust paused/background volume instead"
-            else -> r.desc
+        if (lane.width > 0f && ui.hover(lane) && !(showReset && ui.mx < inner.x + 18f)) {
+            val hint = reason?.let(I18n::text) ?: when (r.key) {
+                "sidePosition" -> I18n.text("Hold the HUD Mouse key (default Left Alt) to hover, scroll, and click any lyric line to seek")
+                "requestHudLocked", "islandLocked", "keyBilibiliRequests" -> {
+                    val key = DangoClient.platform.playerKeyDisplayName(PlayerAction.BILIBILI_REQUESTS)
+                    val message = I18n.text("Hold HUD mouse key to drag when unlocked")
+                    if (key.isNullOrBlank()) message else "$message ($key)"
+                }
+                "bilibiliRequests" -> I18n.text("Hold the HUD Mouse key (default Left Alt) to reorder queue, play early, or remove tracks")
+                else -> if (r.ctl == Ctl.KEY) I18n.text("Click, then press a key · Backspace clears") else null
+            }
+            val text = listOfNotNull(hint, r.desc.takeIf { it.isNotBlank() }?.let(I18n::text)).joinToString("\n")
+            if (text.isNotEmpty()) hoveredLabel = HoveredLabel(r, b, lane, text)
         }
-        if (description.isNotEmpty()) ui.text(ui.trim(I18n.text(description), textW, descSize),
-            textX, b.y + 27f, descSize, Theme.TEXT_TERTIARY)
-        val cy = if (stacked) b.bottom - 15f else b.y + b.height / 2f
-        val cx = b.right - ctlW
         when (r.ctl) {
             Ctl.TOGGLE -> {
-                val v = r.value as BooleanValue
-                ui.toggleSwitch(LayoutBounds(cx, cy - 10f, ui.switchWidth, 20f),
-                    forcedLyricPosition || v.get(), clip, key = v, enabled = !forcedLyricPosition, accent = accent) { v.toggle() }
-            }
-            Ctl.SLIDER -> if (r.key == "inactiveVolume") {
-                val ap = module.inactiveAutoPause
-                val apOn = ap.get()
-                val toggleY = if (stacked) b.bottom - 42f else b.y + 8f
-                val swBox = LayoutBounds(b.right - ui.switchWidth, toggleY, ui.switchWidth, 20f)
-                val apLabel = I18n.text("Auto-pause")
-                val apW = ui.width(apLabel, 11f, Theme.FONT_MEDIUM)
-                ui.text(apLabel, swBox.x - apW - 8f, toggleY + 10f - 11f * 0.39f - 0.5f, 11f,
-                    if (apOn) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, Theme.FONT_MEDIUM)
-                ui.toggleSwitch(swBox, apOn, clip, key = ap, enabled = true, accent = accent) { ap.toggle() }
-                val sliderCy = if (stacked) b.bottom - 14f else b.bottom - 16f
-                if (apOn) {
-                    ui.ctx.pushOpacity(0.35f)
-                    drawSlider(b, r, clip, cx, sliderCy, enabled = false)
-                    ui.ctx.popOpacity()
-                } else {
-                    drawSlider(b, r, clip, cx, sliderCy, enabled = true)
+                val box = LayoutBounds(cx, cy - 10f, ui.switchWidth, 20f)
+                when (val v = r.value) {
+                    is Module -> ui.toggleSwitch(box, v.enabled, clip, key = v, accent = accent) { v.enabled = !v.enabled }
+                    is BooleanValue -> ui.toggleSwitch(box, reason != null || v.get(), clip,
+                        key = v, enabled = reason == null, accent = accent) { v.toggle() }
                 }
-            } else drawSlider(b, r, clip, cx, cy)
-            Ctl.CACHE -> drawCacheButton(r.value as CacheAction, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
+            }
+            Ctl.SLIDER -> drawSlider(inner, r, clip, cx, cy, enabled = reason == null)
+            Ctl.CACHE -> drawCacheUsage(LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
             Ctl.BILIBILI -> drawBilibiliButton(r.value as BilibiliAction, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
             Ctl.PRESET -> drawPresets(r, LayoutBounds(cx, cy - 12f, ctlW, 24f), clip)
-            Ctl.KEY -> drawKeyButton(r.value as IntValue, clip, cx, cy, ctlW - 58f)
+            Ctl.KEY -> drawKeyButton(r.value as IntValue, clip, cx, cy, (ctlW - 58f).coerceAtLeast(0f))
             Ctl.COLOR -> {
                 // 颜色块 + 十六进制值，点一下弹出取色器
                 val v = r.value as ColorValue
                 val open = picker === v
-                val box = LayoutBounds(cx - 4f, cy - 13f, 96f, 26f)
+                val box = LayoutBounds(cx, cy - 13f, ctlW, 26f)
                 if (open || ui.hover(box)) ui.card(box, Theme.CARD_HOVER, 7f)
-                ui.ctx.drawShape(LayoutBounds(cx, cy - 9f, 18f, 18f), ShapeStyle(rgb(v.value), 6f, 1f, Color(1f, 1f, 1f, 0.35f)))
+                ui.ctx.drawShape(LayoutBounds(cx + 5f, cy - 9f, 18f, 18f), ShapeStyle(rgb(v.value), 6f, 1f, Color(1f, 1f, 1f, 0.35f)))
                 ui.text(v.hex(), cx + 26f, cy - 11f * 0.39f - 0.5f, 11f, if (open) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, Theme.FONT_SEMIBOLD)
                 if (open) pickerAnchor = b
                 val hit = box.intersect(clip)
@@ -1541,7 +1705,13 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             Ctl.CHOICE -> {
                 val v = r.value as IntValue
                 val labels = choiceLabels.getValue(r.key)
-                if (r.key == "islandLayout" || r.key == "islandBackground") drawIslandPreview(r.key, v.value, cx, cy, b, stacked)
+                if (showSwatch) {
+                    val background = HudBackground.entries[(v.value - v.minRange).coerceIn(0, HudBackground.entries.lastIndex)]
+                    val swatch = LayoutBounds(cx - 38f, cy - 8f, 30f, 16f)
+                    islandPreviewBackdrop.draw(swatch, Theme.GLASS_WINDOW.copy(radius = 4f), background,
+                        dangomusicce.music.PlaybackView.snapshot().track)
+                    ui.ctx.drawShape(swatch, ShapeStyle(radius = 4f, borderWidth = 1f, borderColor = Theme.TEXT_TERTIARY))
+                }
                 if (labels.size <= 3) {
                     drawSegmentedChoice(v, labels, clip, cx, cy, ctlW)
                 } else {
@@ -1552,13 +1722,14 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 // 选中块用弹簧滑到另一个语言上
                 val v = r.value as IntValue
                 val sel = langPill.getOrPut(v) { Spring(320f, 24f, v.value.coerceAtLeast(0).toFloat()) }.tick(v.value.coerceAtLeast(0).toFloat())
+                val step = (ctlW + 4f) / 2f
                 listOf("English", "中文").forEachIndexed { i, _ ->
-                    val button = LayoutBounds(cx + i * 74f, cy - 12f, 68f, 24f)
+                    val button = LayoutBounds(cx + i * step, cy - 12f, step - 4f, 24f)
                     ui.card(button, if (ui.hover(button) && v.value != i) Theme.CARD_HOVER else Theme.CARD, 7f)
                 }
-                if (v.value >= 0) ui.card(LayoutBounds(cx + sel * 74f, cy - 12f, 68f, 24f), accent, 7f)
+                if (v.value >= 0) ui.card(LayoutBounds(cx + sel * step, cy - 12f, step - 4f, 24f), accent, 7f)
                 listOf("English", "中文").forEachIndexed { i, label ->
-                    val button = LayoutBounds(cx + i * 74f, cy - 12f, 68f, 24f)
+                    val button = LayoutBounds(cx + i * step, cy - 12f, step - 4f, 24f)
                     ui.text(label, button.x + (button.width - ui.width(label, 11f, Theme.FONT_MEDIUM)) / 2f,
                         cy - 11f * 0.39f - 0.5f, 11f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
                     ui.hits += button.intersect(clip) to {
@@ -1567,26 +1738,268 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     }
                 }
             }
+            Ctl.LYRIC_STYLE_PICKER, Ctl.LYRIC_MODE_TABS, Ctl.ISLAND_LAYOUT_PICKER -> Unit
         }
     }
 
-    private fun drawIslandPreview(key: String, value: Int, cx: Float, cy: Float, row: LayoutBounds, stacked: Boolean) {
-        val material = key == "islandBackground"
-        val width = if (!material && value == 1) 37f else 46f
-        val height = if (!material && value == 2) 11f else 16f
-        val x = if (stacked) row.right - width else cx - width - 8f
-        if (x < row.x + 90f) return
-        val b = LayoutBounds(x, if (stacked) row.y + 7f else cy - height / 2f, width, height)
-        val radius = if (!material && value in listOf(1, 3)) height / 2f else 4f
-        if (material) {
-            islandPreviewBackdrop.draw(b, Theme.GLASS_WINDOW.copy(radius = radius), HudBackground.entries[value],
-                dangomusicce.music.PlaybackView.snapshot().track)
+    private fun lerpColor(a: Color, b: Color, t: Float): Color {
+        val k = t.coerceIn(0f, 1f)
+        return Color(
+            a.r + (b.r - a.r) * k,
+            a.g + (b.g - a.g) * k,
+            a.b + (b.b - a.b) * k,
+            a.a + (b.a - a.a) * k,
+        )
+    }
+
+    private fun drawLyricModeTabs(b: LayoutBounds, lm: LyricsModule, clip: LayoutBounds) {
+        val liveActive = LyricsModule.LyricMode.entries.filter { lm.isModeEnabled(it) }
+        if (liveActive.size >= 2) lastModeTabsList = liveActive
+        val displayList = if (liveActive.size >= 2) liveActive else lastModeTabsList
+        if (displayList.size < 2 || b.height <= 1f) return
+        val selected = currentLyricConfigMode(lm)?.takeIf { it in displayList } ?: displayList.first()
+        val radius = if (debugMode) 7f else 9f
+        ui.ctx.drawShape(b, ShapeStyle(Color(0f, 0f, 0f, 0.24f), radius, 1f, Color(1f, 1f, 1f, 0.06f)))
+        val pad = 3f
+        val gap = 3f
+        val tabW = ((b.width - pad * 2f - gap * (displayList.size - 1)) / displayList.size).coerceAtLeast(1f)
+        val tabH = (b.height - pad * 2f).coerceAtLeast(1f)
+        val selectedIndex = displayList.indexOf(selected).coerceAtLeast(0)
+        val targetX = b.x + pad + selectedIndex * (tabW + gap)
+        if (!lyricTabPillReady) {
+            lyricTabPillX.x = targetX
+            lyricTabPillX.v = 0f
+            lyricTabPillW.x = tabW
+            lyricTabPillW.v = 0f
+            lyricTabPillReady = true
         }
-        ui.ctx.drawShape(b, ShapeStyle(Color.TRANSPARENT, radius, 1f, Theme.TEXT_TERTIARY))
-        ui.card(LayoutBounds(b.x + 4f, b.y + 3f, height - 6f, height - 6f), Theme.TEXT_SECONDARY.copy(a = 0.30f), 2f)
-        ui.card(LayoutBounds(b.x + height + 1f, b.y + height / 2f - 2f, b.width - height - 7f, 2f), Theme.TEXT_SECONDARY, 1f)
-        if (!material && value in listOf(0, 3)) {
-            ui.card(LayoutBounds(b.x + height + 1f, b.y + height / 2f + 3f, b.width - height - 11f, 1f), Theme.TEXT_TERTIARY, 0.5f)
+        val pillX = lyricTabPillX.tick(targetX)
+        val pillW = lyricTabPillW.tick(tabW).coerceAtLeast(1f)
+        val pillRadius = if (debugMode) 5f else 6f
+        ui.ctx.drawShape(LayoutBounds(pillX, b.y + pad, pillW, tabH), ShapeStyle(Color(1f, 1f, 1f, 0.13f), pillRadius))
+
+        val fontSize = if (debugMode) 10.5f else 11.5f
+        displayList.forEachIndexed { index, mode ->
+            val tab = LayoutBounds(b.x + pad + index * (tabW + gap), b.y + pad, tabW, tabH)
+            val hit = tab.intersect(clip)
+            val active = mode == selected
+            if (!active && hit.height > 0f && ui.hover(hit)) {
+                ui.ctx.drawShape(tab, ShapeStyle(Color(1f, 1f, 1f, 0.05f), pillRadius))
+            }
+            val rawLabel = if (debugMode) mode.compactLabel else mode.settingsTabLabel
+            val translated = I18n.text(rawLabel)
+            val font = if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM
+            val maxTextW = (tab.width - 18f).coerceAtLeast(0f)
+            val fitSize = (fontSize * maxTextW / ui.width(translated, fontSize, font).coerceAtLeast(1f))
+                .coerceIn(if (debugMode) 8.5f else 9.5f, fontSize)
+            val label = ui.trim(translated, maxTextW, fitSize, font)
+            val textW = ui.width(label, fitSize, font)
+            val dotSize = 4.5f
+            val groupW = dotSize + 5f + textW
+            val startX = tab.x + (tab.width - groupW) / 2f
+            val cy = tab.y + tab.height / 2f
+            ui.ctx.drawShape(LayoutBounds(startX, cy - dotSize / 2f, dotSize, dotSize), ShapeStyle(accent, dotSize / 2f))
+            ui.text(label, startX + dotSize + 5f, cy - fitSize * 0.39f - 0.5f, fitSize,
+                if (active) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, font)
+            if (liveActive.size >= 2 && hit.height > 0f && hit.width > 0f) {
+                ui.hits += hit to { selectedLyricConfigMode = mode }
+            }
+        }
+    }
+
+    private fun drawVisualPicker(b: LayoutBounds, row: Row, clip: LayoutBounds) {
+        val lyric = row.ctl == Ctl.LYRIC_STYLE_PICKER
+        if (lyric) {
+            val lm = DangoMusic.instance.moduleManager.get(LyricsModule::class.java)
+            val compact = debugMode
+            val modes = LyricsModule.LyricMode.entries
+            val activeModes = lm.activeModes()
+            val total = modes.size + 1
+            val cols = if (compact) minOf(4, total) else if (total <= 5) total else minOf(4, (total + 1) / 2)
+            val rows = (total + cols - 1) / cols
+            val gap = if (compact) 3f else 6f
+            val inset = if (compact) 3f else 7f
+            val tileW = (b.width - 2f * inset - gap * (cols - 1)) / cols
+            val tileH = (b.height - 2f * inset - gap * (rows - 1)) / rows
+            if (tileW <= 0f || tileH <= 0f) return
+            for (i in 0 until total) {
+                val col = i % cols
+                val rowIndex = i / cols
+                val tile = LayoutBounds(b.x + inset + col * (tileW + gap), b.y + inset + rowIndex * (tileH + gap), tileW, tileH)
+                val hit = tile.intersect(clip)
+                val mode = modes.getOrNull(i)
+                val active = if (mode != null) mode in activeModes else activeModes.isEmpty()
+                val anim = lyricTileSpring.getOrPut(i) { Spring(320f, 26f, if (active) 1f else 0f) }
+                    .tick(if (active) 1f else 0f).coerceIn(0f, 1f)
+                val baseFill = Color(1f, 1f, 1f, if (ui.hover(hit)) 0.08f else 0.035f)
+                val fill = lerpColor(baseFill, accent.copy(a = 0.12f), anim)
+                val borderColor = lerpColor(Color(1f, 1f, 1f, 0.08f), accent, anim)
+                val borderW = 1f + 0.5f * anim
+                ui.ctx.drawShape(tile, ShapeStyle(fill, 7f, borderW, borderColor))
+                val icon = if (mode != null) lyricModeIcon(mode) else SettingsIcons.hidden
+                val center = tile.x + tile.width / 2f
+                val iconY = tile.y + (tile.height - (if (compact) 11f else 13f)) / 2f
+                val iconSize = (if (compact) 22f else 40f).coerceAtMost(tileW - 4f)
+                if (iconSize > 0f) {
+                    PlayerIcons.draw(ui.ctx, icon.base, center, iconY, iconSize, Color(1f, 1f, 1f, 0.45f))
+                    PlayerIcons.draw(ui.ctx, icon.ink, center, iconY, iconSize,
+                        lerpColor(Theme.TEXT_PRIMARY, Color(0.68f, 0.83f, 1f, 1f), anim))
+                }
+                if (mode != null) {
+                    val badgeSize = if (compact) 11f else 14f
+                    val badgePad = if (compact) 3.5f else 6f
+                    val badge = LayoutBounds(tile.right - badgePad - badgeSize, tile.y + badgePad, badgeSize, badgeSize)
+                    ui.ctx.drawShape(badge, ShapeStyle(Color(1f, 1f, 1f, 0.03f), badgeSize / 2f, 1f, Color(1f, 1f, 1f, 0.24f)))
+                    if (anim > 0.02f) {
+                        val popSize = badgeSize * (0.55f + 0.45f * anim)
+                        val bx = badge.x + (badgeSize - popSize) / 2f
+                        val by = badge.y + (badgeSize - popSize) / 2f
+                        ui.ctx.drawShape(LayoutBounds(bx, by, popSize, popSize),
+                            ShapeStyle(accent.copy(a = anim), popSize / 2f))
+                        PlayerIcons.draw(ui.ctx, PlayerIcons.check, badge.x + badgeSize / 2f, badge.y + badgeSize / 2f,
+                            popSize * 0.72f, Color(1f, 1f, 1f, anim))
+                    }
+                }
+                val rawLabel = when {
+                    mode == null -> "Hidden"
+                    compact -> mode.compactLabel
+                    else -> mode.label
+                }
+                val translated = I18n.text(rawLabel)
+                val font = if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM
+                val size = if (compact) 9f else 11f
+                val minSize = if (compact) 7f else 8f
+                val fit = (size * (tileW - 5f) / ui.width(translated, size, font).coerceAtLeast(1f)).coerceIn(minSize, size)
+                val label = ui.trim(translated, (tileW - 5f).coerceAtLeast(0f), fit, font)
+                ui.text(label, center - ui.width(label, fit, font) / 2f, tile.bottom - (if (compact) 13f else 16f), fit,
+                    lerpColor(Theme.TEXT_SECONDARY, Theme.TEXT_PRIMARY, anim), font)
+                if (hit.height > 0f && hit.width > 0f) ui.hits += hit to {
+                    if (mode != null) {
+                        val enabledNow = lm.toggleMode(mode)
+                        if (enabledNow) selectedLyricConfigMode = mode
+                    } else {
+                        lm.clearModes()
+                    }
+                    lastAppliedPreset = null
+                }
+            }
+            return
+        }
+
+        val v = row.value as IntValue
+        val labels = choiceLabels.getValue(row.key)
+        val icons = listOf(SettingsIcons.islandCard, SettingsIcons.islandMini, SettingsIcons.islandSlim, SettingsIcons.islandLyric)
+        val gap = 6f
+        val inset = 3f
+        val tileW = (b.width - 2f * inset - gap * (icons.size - 1)) / icons.size
+        if (tileW <= 0f) return
+        icons.indices.forEach { value ->
+            val tile = LayoutBounds(b.x + inset + value * (tileW + gap), b.y + inset, tileW, b.height - 2f * inset)
+            val hit = tile.intersect(clip)
+            val active = v.value == value
+            val fill = if (active) accent.copy(a = 0.12f) else Color(1f, 1f, 1f, if (ui.hover(hit)) 0.08f else 0.035f)
+            ui.ctx.drawShape(tile, ShapeStyle(fill, 7f, if (active) 1.5f else 1f,
+                if (active) accent else Color(1f, 1f, 1f, 0.08f)))
+            val icon = icons[value]
+            val center = tile.x + tile.width / 2f
+            val iconY = tile.y + (tile.height - 13f) / 2f
+            val iconSize = 32f.coerceAtMost(tileW - 4f)
+            if (iconSize > 0f) {
+                PlayerIcons.draw(ui.ctx, icon.base, center, iconY, iconSize, Color(1f, 1f, 1f, 0.45f))
+                PlayerIcons.draw(ui.ctx, icon.ink, center, iconY, iconSize,
+                    if (active) Color(0.68f, 0.83f, 1f, 1f) else Theme.TEXT_PRIMARY)
+            }
+            val font = if (active) Theme.FONT_SEMIBOLD else Theme.FONT_MEDIUM
+            val translated = I18n.text(labels[value])
+            val size = 11f
+            val minSize = 8f
+            val fit = (size * (tileW - 5f) / ui.width(translated, size, font).coerceAtLeast(1f)).coerceIn(minSize, size)
+            val label = ui.trim(translated, (tileW - 5f).coerceAtLeast(0f), fit, font)
+            ui.text(label, center - ui.width(label, fit, font) / 2f, tile.bottom - 17f, fit,
+                if (active) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY, font)
+            if (hit.height > 0f && hit.width > 0f) ui.hits += hit to { v.setValue(value) }
+        }
+    }
+
+    private class HoveredLabel(val row: Row, val bounds: LayoutBounds, val lane: LayoutBounds, val text: String)
+    private var hoveredLabel: HoveredLabel? = null
+    private var previousLabel: HoveredLabel? = null
+    private var tooltipSince = 0L
+    private var tooltipDelay = 300_000_000L
+    private var tooltipVisible = false
+    private val resetFade = HashMap<Row, Spring>()
+
+    private fun dismissTooltip() {
+        hoveredLabel = null
+        previousLabel = null
+        tooltipVisible = false
+    }
+
+    private fun drawTooltip(view: LayoutBounds) {
+        val hover = hoveredLabel
+        if (hover == null || overflowOpen || picker != null || fontChoice != null || choiceRow != null || searchFocused ||
+            dragValue != null || pickerDrag != 0 || DangoClient.platform.isMouseDown(0) || DangoClient.platform.isMouseDown(1)) {
+            dismissTooltip()
+            return
+        }
+        val now = System.nanoTime()
+        val previous = previousLabel
+        if (previous?.row !== hover.row) {
+            val adjacent = previous != null && previous.bounds.x == hover.bounds.x &&
+                (kotlin.math.abs(previous.bounds.bottom - hover.bounds.y) < 1f ||
+                    kotlin.math.abs(hover.bounds.bottom - previous.bounds.y) < 1f)
+            tooltipSince = now
+            tooltipDelay = if (tooltipVisible && adjacent) 100_000_000L else 300_000_000L
+        }
+        previousLabel = hover
+        tooltipVisible = now - tooltipSince >= tooltipDelay
+        if (!tooltipVisible) return
+
+        val size = 11f
+        val maxWidth = 245f
+        val debugRight = view.right + 16f
+        val debugLeft = view.x - 16f
+        val spaceRight = ui.lw - 6f - debugRight
+        val spaceLeft = debugLeft - 6f
+        val available = if (debugMode) maxOf(spaceLeft, spaceRight) else view.width
+        val width = minOf(maxWidth, available)
+        if (width < 36f) return
+        val lines = wrapTooltip(hover.text, width - 20f, size)
+        if (lines.isEmpty()) return
+        val w = lines.maxOf { ui.width(it, size) } + 20f
+        val lineH = 14f
+        val h = 14f + lines.size * lineH
+        val x = if (debugMode) {
+            if (w <= spaceRight) debugRight else debugLeft - w
+        } else hover.lane.x.coerceAtMost(view.right - w)
+        val y = if (debugMode) hover.bounds.y.coerceIn(6f, (ui.lh - h - 6f).coerceAtLeast(6f)) else {
+            val below = hover.bounds.bottom + 6f
+            if (below + h > view.bottom) (hover.bounds.y - h - 6f).coerceAtLeast(view.y) else below
+        }
+        ui.mt.flush(ui.scale)
+        val b = LayoutBounds(x, y, w, h)
+        ui.ctx.drawShape(b, ShapeStyle(Color(0.07f, 0.09f, 0.12f, 0.95f), 8f, 1f, Color(1f, 1f, 1f, 0.13f)))
+        lines.forEachIndexed { i, line -> ui.text(line, x + 10f, y + 7f + i * lineH, size, Theme.TEXT_PRIMARY) }
+        ui.mt.flush(ui.scale)
+    }
+
+    private fun wrapTooltip(text: String, width: Float, size: Float): List<String> = buildList {
+        for (paragraph in text.lines()) {
+            var remaining = paragraph.trim()
+            while (remaining.isNotEmpty()) {
+                var end = Character.charCount(remaining.codePointAt(0))
+                while (end < remaining.length) {
+                    val next = end + Character.charCount(remaining.codePointAt(end))
+                    if (ui.width(remaining.substring(0, next), size) > width) break
+                    end = next
+                }
+                if (end < remaining.length) {
+                    val space = remaining.lastIndexOf(' ', end)
+                    if (space > 0) end = space
+                }
+                add(remaining.substring(0, end))
+                remaining = remaining.substring(end).trimStart()
+            }
         }
     }
 
@@ -1641,7 +2054,6 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 }
                 val presets = LyricPreset.values()
                 choiceRow = r
-                choiceValue = null
                 choiceOptions = presets.map { it.label }
                 choiceSelectedIndex = { lastAppliedPreset?.ordinal ?: -1 }
                 choiceOnSelect = { idx -> applyLyricPreset(presets[idx]) }
@@ -1657,26 +2069,40 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val f = fieldsOf(lm)
         fun setBool(name: String, value: Boolean) { (f[name]?.second as? BooleanValue)?.set(value) }
         when (preset) {
+            LyricPreset.WALL_PAINTED -> {
+                lm.setActiveModes(setOf(LyricsModule.LyricMode.WALL))
+                selectedLyricConfigMode = LyricsModule.LyricMode.WALL
+                lm.wallLook.setValue(0)
+                lm.wallScale.setValue(0f)
+                lm.wallLines.setValue(4)
+                lm.wallMaxDistance.setValue(36)
+                lm.wallFallback.setValue(0)
+                lm.wallWordPop.set(true)
+                setBool("translation", true)
+            }
             LyricPreset.MINIMAL -> {
-                lm.lyricStyle.setValue(1)
+                lm.setActiveModes(setOf(LyricsModule.LyricMode.COCKPIT))
+                selectedLyricConfigMode = LyricsModule.LyricMode.COCKPIT
                 lm.sideGlow.set(false)
                 lm.sideGlass.set(false)
                 setBool("translation", true)
             }
             LyricPreset.WORLD_GLOW -> {
-                lm.lyricStyle.setValue(0)
+                lm.setActiveModes(setOf(LyricsModule.LyricMode.WORLD))
+                selectedLyricConfigMode = LyricsModule.LyricMode.WORLD
                 setBool("stayOnScreen", true)
                 setBool("glow", true)
                 setBool("translation", true)
             }
             LyricPreset.COCKPIT_GLASS -> {
-                lm.lyricStyle.setValue(1)
+                lm.setActiveModes(setOf(LyricsModule.LyricMode.COCKPIT))
+                selectedLyricConfigMode = LyricsModule.LyricMode.COCKPIT
                 lm.sideGlass.set(true)
                 lm.sideGlow.set(true)
                 setBool("translation", true)
             }
             LyricPreset.HIDDEN -> {
-                lm.lyricStyle.setValue(3)
+                lm.clearModes()
             }
         }
         lastAppliedPreset = preset
@@ -1686,7 +2112,6 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     // ---------------------------------------------------------------- 多选下拉菜单（4 项及以上 / 预设）
 
     private var choiceRow: Row? = null
-    private var choiceValue: IntValue? = null
     private var choiceOptions: List<String> = emptyList()
     private var choiceSelectedIndex: (() -> Int)? = null
     private var choiceOnSelect: ((Int) -> Unit)? = null
@@ -1700,11 +2125,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     private val choiceMotion = PopupMotion()
     private var choiceLastNanos = 0L
 
-    val dropdownOpen: Boolean get() = (fontOpen && fontPanel.contains(ui.mx, ui.my)) || (choiceOpen && choicePanel.contains(ui.mx, ui.my))
+    val dropdownOpen: Boolean get() = overflowOpen || (fontOpen && fontPanel.contains(ui.mx, ui.my)) || (choiceOpen && choicePanel.contains(ui.mx, ui.my))
 
     private fun closeChoiceMenuNow() {
         choiceRow = null
-        choiceValue = null
         choiceOptions = emptyList()
         choiceSelectedIndex = null
         choiceOnSelect = null
@@ -1739,12 +2163,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     choiceMotion.snap(false)
                     choiceLastNanos = 0L
                 }
-                val order = choiceOrder[r.key]
                 choiceRow = r
-                choiceValue = v
-                choiceOptions = if (order == null) labels else order.map { labels[it] }
-                choiceSelectedIndex = { if (order == null) v.value - v.minRange else order.indexOf(v.value) }
-                choiceOnSelect = { idx -> v.setValue(if (order == null) v.minRange + idx else order[idx]) }
+                choiceOptions = labels
+                choiceSelectedIndex = { v.value - v.minRange }
+                choiceOnSelect = { idx -> v.setValue(v.minRange + idx) }
                 choiceOpen = true
                 choiceAnchor = box
                 choiceScroll = 0f
@@ -2109,6 +2531,9 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     // ---------------------------------------------------------------- 恢复默认
 
     /** 第一次点之后 3 秒内再点一次才真的恢复（防止手滑） */
+    private var overflowOpen = false
+    private var overflowButton = LayoutBounds()
+    private val overflowHits = mutableListOf<LayoutBounds>()
     private var resetArmedUntil = 0L
     private var resetNoticeAt: Long? = null
 
@@ -2153,27 +2578,27 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         }
     }
 
-    private fun debugLyricsGroups(): List<Group> = tabs[Tab.LYRICS.ordinal].map { g ->
-        if (g.tip == null) g else Group(g.title, g.sub, g.owner, g.toggle, emptyList(),
-            g.show, g.dim, g.note, g.collapsible, g.fullWidth, g.sections, tip = null)
-    }
+    private fun debugLyricsGroups(): List<Group> = tabs[Tab.LYRICS.ordinal].filter { it.id != "lyric_display" }
 
-    private fun debugHudGroups(): List<Group> = tabs[Tab.HUD.ordinal].map { group ->
-        if (group.title != "Bilibili song requests") {
-            if (group.tip == null) group else Group(group.title, group.sub, group.owner, group.toggle, emptyList(),
-                group.show, group.dim, group.note, group.collapsible, group.fullWidth, group.sections, tip = null)
-        } else {
-            val appearance = group.sections.filter { it.title == "Appearance and position" }
-            Group(group.title, group.sub, group.owner, group.toggle, emptyList(),
-                group.show, group.dim, group.note, collapsible = false,
-                sections = appearance.ifEmpty { group.sections }, tip = null)
+    private fun debugHudGroups(): List<Group> = tabs[Tab.HUD.ordinal].mapNotNull { group ->
+        when (group.id) {
+            "hud_island" -> group
+            "hud_requests" -> group.copy(sections = group.sections.filter { it.isCollapsible }
+                .map { Section(null, it.rows) })
+            else -> null
         }
     }
 
-    /** 左侧调试抽屉内复用现有设置控件（仅歌词或灵动岛/点歌台外观），直接读写同一份配置 */
+    /** The drawer reuses the main settings and their persisted values for live preview. */
     fun drawDebugContent(view: LayoutBounds, hudTab: Boolean) {
         if (debugLastHudTab != hudTab) {
             debugLastHudTab = hudTab
+            if (hudTab) {
+                val island = tabs[Tab.HUD.ordinal].first { it.id == "hud_island" }
+                for ((index, section) in island.sections.withIndex()) {
+                    if (section.isCollapsible) expandedGroups.add(island.sectionKey(index))
+                }
+            }
             commitEdit()
             stopDrag()
             closeFontListNow()
@@ -2182,45 +2607,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             resetScroll()
         }
         val groups = if (hudTab) debugHudGroups() else debugLyricsGroups()
-        area = view
-        val placed = place(groups, view)
-        val contentH = placed.maxOfOrNull { it.y + it.h } ?: 0f
-        maxScroll = max(0f, contentH + 8f - view.height)
-        target = target.coerceIn(0f, maxScroll)
-        pos = pos.coerceIn(0f, maxScroll)
-
-        ui.beginClip(view)
-        placed.forEachIndexed { index, p ->
-            val bounds = LayoutBounds(view.x + p.x, view.y + p.y - pos, p.width, p.h)
-            if (p.vis >= 0.02f && bounds.bottom > view.y && bounds.y < view.bottom) {
-                ui.itemAnim(index) { drawGroup(bounds, p, view) }
-            }
-        }
-        ui.endClip()
-
-        if (maxScroll > 0f && contentH > 0f) {
-            val trackHeight = view.height.coerceAtLeast(0f)
-            val th = max(28f, trackHeight * trackHeight / contentH).coerceAtMost(trackHeight)
-            val ty = view.y + (trackHeight - th) * (pos / maxScroll)
-            ui.ctx.drawShape(LayoutBounds(view.right - 3f, ty, 3f, th), ShapeStyle(Color(1f, 1f, 1f, 0.28f), 1.5f))
-        }
-        drawResetNotice(view, view.y)
+        drawSettingsList(view, place(groups, view))
         drawPresetNotice(view, view.y)
-        if (picker != null || fontChoice != null || choiceRow != null) ui.mt.flush(ui.scale)
-        drawPicker(view)
-        drawFontList(view)
-        drawChoiceMenu(view)
-    }
-
-    private fun drawDebugButton(b: LayoutBounds, label: String) {
-        val enabled = canEnterDebugMode()
-        val shown = ui.trim(label, b.width - 12f, 11f, Theme.FONT_SEMIBOLD)
-        val fill = if (enabled && ui.hover(b)) Theme.CARD_HOVER else Theme.CARD
-        ui.card(b, fill, 8f)
-        ui.text(shown, b.x + (b.width - ui.width(shown, 11f, Theme.FONT_SEMIBOLD)) / 2f,
-            b.y + 12f - 11f * 0.39f - 0.5f, 11f,
-            if (enabled) Theme.TEXT_PRIMARY else Theme.TEXT_TERTIARY, Theme.FONT_SEMIBOLD)
-        if (enabled) ui.hits += b to { enterDebugMode() }
+        drawSettingsPopups(view)
+        drawTooltip(view)
     }
 
     private fun drawPresetNotice(page: LayoutBounds, contentTop: Float) {
@@ -2238,25 +2628,74 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         }
     }
 
-    private fun drawHeaderButton(b: LayoutBounds, label: String, armed: Boolean = false,
-                                 enabled: Boolean = true, action: () -> Unit) {
-        val shown = ui.trim(label, b.width - 12f, 11f, Theme.FONT_SEMIBOLD)
-        ui.card(b, if (armed) RED else if (enabled && ui.hover(b)) Theme.CARD_HOVER else Theme.CARD, 8f)
-        ui.text(shown, b.x + (b.width - ui.width(shown, 11f, Theme.FONT_SEMIBOLD)) / 2f,
-            b.y + 12f - 11f * 0.39f - 0.5f, 11f,
-            if (enabled) Theme.TEXT_PRIMARY else Theme.TEXT_TERTIARY, Theme.FONT_SEMIBOLD)
-        if (enabled) ui.hits += b to action
+    private fun closeOverflow() {
+        overflowOpen = false
+        resetArmedUntil = 0L
     }
 
-    private fun drawResetButton(b: LayoutBounds, label: String) {
-        drawHeaderButton(b, label, armed = System.currentTimeMillis() < resetArmedUntil) {
-            if (System.currentTimeMillis() < resetArmedUntil) {
-                resetArmedUntil = 0L
-                resetAll()
-                resetNoticeAt = System.nanoTime()
+    private fun drawOverflowButton(b: LayoutBounds) {
+        overflowButton = b
+        ui.card(b, if (overflowOpen || ui.hover(b)) Theme.CARD_HOVER else Theme.CARD, 7f)
+        PlayerIcons.draw(ui.ctx, SettingsIcons.moreDots, b.x + b.width / 2f, b.y + b.height / 2f, 15f, Theme.TEXT_PRIMARY)
+        ui.hits += b to {
+            if (overflowOpen) {
+                closeOverflow()
             } else {
-                resetArmedUntil = System.currentTimeMillis() + 3000L
+                commitEdit()
+                stopDrag()
+                bindingKey = null
+                blurSearch()
+                closePicker()
+                closeFontListNow()
+                closeChoiceMenuNow()
+                overflowOpen = true
             }
+        }
+    }
+
+    private fun drawOverflowMenu(page: LayoutBounds) {
+        if (!overflowOpen) return
+        val resetTime = System.currentTimeMillis()
+        val resetLabel = I18n.text(if (resetTime < resetArmedUntil) "Click again to confirm" else "Reset all")
+        val exportLabel = I18n.text("Export settings")
+        val debugLabel = I18n.text("Debug mode")
+        val width = maxOf(164f, ui.width(resetLabel, 11f) + 30f, ui.width(exportLabel, 11f) + 30f,
+            ui.width(debugLabel, 11f) + 46f).coerceAtMost(page.width)
+        val panel = LayoutBounds(overflowButton.right - width, overflowButton.bottom + 5f, width, 93f)
+        ui.mt.flush(ui.scale)
+        ui.ctx.recaptureBackdrop()
+        ui.popup(panel) {
+            PopupLook.panel(ui.ctx, panel)
+            val hits = mutableListOf<Hit>()
+            fun item(label: String, y: Float, color: Color, enabled: Boolean = true, icon: VectorIcon? = null, action: () -> Unit) {
+                val b = LayoutBounds(panel.x + 5f, panel.y + y, width - 10f, 26f)
+                if (enabled && ui.hover(b)) ui.card(b, Theme.CARD_HOVER, 5f)
+                val ink = if (enabled) color else Theme.TEXT_TERTIARY
+                val x = b.x + if (icon == null) 9f else 28f
+                if (icon != null) PlayerIcons.draw(ui.ctx, icon, b.x + 14f, b.y + 13f, 13f, ink)
+                ui.text(ui.trim(label, b.right - x - 8f, 11f), x, b.y + 8f, 11f, ink)
+                if (enabled) hits += b to action
+            }
+            item(debugLabel, 5f, Theme.TEXT_PRIMARY, canEnterDebugMode(), SettingsIcons.sliders, ::enterDebugMode)
+            ui.ctx.drawShape(LayoutBounds(panel.x + 10f, panel.y + 33f, (width - 20f).coerceAtLeast(0f), 1f),
+                ShapeStyle(PopupLook.divider))
+            item(exportLabel, 36f, Theme.TEXT_PRIMARY, !exporting) {
+                closeOverflow()
+                exportSettings()
+            }
+            item(resetLabel, 62f, Color(0.84f, 0.63f, 0.65f, 1f)) {
+                val now = System.currentTimeMillis()
+                if (now < resetArmedUntil) {
+                    resetAll()
+                    resetNoticeAt = System.nanoTime()
+                    closeOverflow()
+                } else {
+                    resetArmedUntil = now + 3000L
+                }
+            }
+            hits += panel to {}
+            overflowHits += hits.map { it.first }
+            ui.hits.addAll(0, hits)
         }
     }
 
@@ -2302,57 +2741,46 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         closeFontListNow()
         closeChoiceMenuNow()
         bindingKey = null
-        for (tab in tabs) for (g in tab) {
-            if (g.toggle && g.owner.enabled != g.owner.enabledByDefault) g.owner.enabled = g.owner.enabledByDefault
-            for (section in g.sections) for (r in section.rows) {
-                when (val v = r.value) {
-                    is BooleanValue -> v.reset()
-                    is IntValue -> when (r.ctl) {
-                        Ctl.LANGUAGE -> Unit
-                        Ctl.KEY -> module.resetKeyBinding(v)
-                        else -> v.reset()
-                    }
-                    is FloatValue -> v.reset()
-                    is ColorValue -> v.reset()
-                    is FontChoice -> {
-                        v.font.reset()
-                        v.smooth?.reset()
-                    }
-                }
-            }
-        }
+        for (tab in tabs) for (g in tab) for (section in g.sections) for (r in section.rows) resetSetting(r)
+        lastAppliedPreset = null
     }
 
-    private fun drawCacheButton(action: CacheAction, b: LayoutBounds, clip: LayoutBounds) {
-        if (action == CacheAction.USAGE) {
-            val usage = NeteaseDiskCache.usage()
-            val status = usage?.let {
-                I18n.format("%s / %s · %s files", cacheSize(it.bytes), cacheSize(it.limit), it.fileCount)
-            } ?: I18n.text("Reading cache usage…")
-            val text = ui.trim(status, b.width, 11f)
-            ui.text(text, b.right - ui.width(text, 11f), b.y + 7f, 11f, Theme.TEXT_SECONDARY)
-            return
+    private fun drawCacheUsage(b: LayoutBounds, clip: LayoutBounds) {
+        val armed = System.nanoTime() < clearCacheUntil
+        val clear = when {
+            clearingCache -> I18n.text("Clearing…")
+            armed -> I18n.text("Confirm")
+            else -> I18n.text("Clear", "settingsCache")
         }
-        val clear = action == CacheAction.CLEAR
-        val armed = clear && System.nanoTime() < clearCacheUntil
-        val busy = clear && clearingCache
-        val label = I18n.text(when {
-            busy -> "Clearing cache…"
-            armed -> "Click again to confirm"
-            clear -> "Clear cache"
-            else -> "Open folder"
-        })
-        val shown = ui.trim(label, b.width - 12f, 11f, Theme.FONT_SEMIBOLD)
-        ui.card(b, if (armed) RED else if (!busy && ui.hover(b)) Theme.CARD_HOVER else Theme.CARD, 7f)
-        ui.text(shown, b.x + (b.width - ui.width(shown, 11f, Theme.FONT_SEMIBOLD)) / 2f, b.y + 7f,
-            11f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
-        if (busy) return
-        ui.hits += b.intersect(clip) to {
-            if (!clear) {
-                clearCacheUntil = 0L
-                openCacheFolder()
-            } else if (System.nanoTime() >= clearCacheUntil) {
-                clearCacheUntil = System.nanoTime() + 3_000_000_000L
+        val open = I18n.text("Open")
+        val buttonW = (ui.width(clear, 10.5f, Theme.FONT_MEDIUM) + 14f).coerceAtMost(b.width * 0.38f)
+        val clearBox = LayoutBounds(b.right - buttonW, b.y + 1f, buttonW, 22f)
+        val openW = (ui.width(open, 10.5f, Theme.FONT_MEDIUM) + 14f).coerceAtMost(b.width * 0.25f)
+        val openBox = LayoutBounds(clearBox.x - 4f - openW, b.y + 1f, openW, 22f)
+        val usage = NeteaseDiskCache.usage()
+        val available = (openBox.x - b.x - 6f).coerceAtLeast(0f)
+        val full = usage?.let { I18n.format("%s / %s · %s files", cacheSize(it.bytes), cacheSize(it.limit), it.fileCount) }
+            ?: I18n.text("Reading cache usage…")
+        val statusSize = (10.5f * available / ui.width(full, 10.5f).coerceAtLeast(1f)).coerceIn(8f, 10.5f)
+        ui.text(ui.trim(full, available, statusSize), b.x, b.y + (b.height - statusSize) / 2f, statusSize, Theme.TEXT_SECONDARY)
+
+        fun ghost(button: LayoutBounds, label: String, color: Color, enabled: Boolean = true, action: () -> Unit) {
+            val hit = button.intersect(clip)
+            if (enabled && ui.hover(hit)) ui.card(button, Theme.CARD_HOVER, 6f)
+            val shown = ui.trim(label, (button.width - 6f).coerceAtLeast(0f), 10.5f, Theme.FONT_MEDIUM)
+            val textW = ui.width(shown, 10.5f, Theme.FONT_MEDIUM)
+            ui.text(shown, button.x + (button.width - textW) / 2f, button.y + 6f, 10.5f, color, Theme.FONT_MEDIUM)
+            if (enabled) ui.hits += hit to action
+        }
+        ghost(openBox, open, Theme.TEXT_SECONDARY) {
+            clearCacheUntil = 0L
+            openCacheFolder()
+        }
+        val clearColor = if (clearingCache) Theme.TEXT_TERTIARY else if (armed) Color(0.84f, 0.63f, 0.65f, 1f) else Theme.TEXT_SECONDARY
+        ghost(clearBox, clear, clearColor, !clearingCache) {
+            val now = System.nanoTime()
+            if (now >= clearCacheUntil) {
+                clearCacheUntil = now + 3_000_000_000L
             } else if (!clearingCache) {
                 clearCacheUntil = 0L
                 clearingCache = true
@@ -2528,6 +2956,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
 
     /** 正在输入数值或录快捷键时的按键；返回 true 表示按键被吃掉了 */
     fun keyTyped(typedChar: Char, keyCode: Int): Boolean {
+        if (overflowOpen && keyCode == Keys.ESCAPE) {
+            closeOverflow()
+            return true
+        }
         // 取色器里输入十六进制：Enter 确定，Esc 取消
         if (hexEditing) {
             when {
@@ -2580,6 +3012,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     }
 
     fun bindMouse(button: Int): Boolean {
+        dismissTooltip()
         val value = bindingKey ?: return false
         // 左键 / 右键不能绑（绑上以后界面点不了），照常当点击处理
         if (allowedPlayerKey(Keys.mouse(button)) == Keys.NONE) return false

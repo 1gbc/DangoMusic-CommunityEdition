@@ -12,6 +12,10 @@ data class SurfaceFrame(val normal: WallInt3, val uAxis: WallInt3, val vAxis: Wa
 
 data class FoldedGlyphPose(val pos: WallVec3, val frame: SurfaceFrame)
 
+private data class AnchorState(val point: WallVec3, val backing: WallInt3, val anchored: Boolean)
+
+private data class FoldedResolveResult(val pose: FoldedGlyphPose, val supported: Boolean, val unloaded: Boolean)
+
 fun frameFor(face: WallFace, yawDeg: Float): SurfaceFrame {
     val ux = when (yawDeg) {
         0f -> -1
@@ -31,7 +35,9 @@ fun frameFor(face: WallFace, yawDeg: Float): SurfaceFrame {
 }
 
 object WallSurfaceFold {
-    private const val MAX_FOLDS = 4
+    private const val MAX_FOLDS = 12
+    private const val MAX_REANCHOR_DEPTH = 3
+    private const val CONCAVE_CLEARANCE = WallLyricPlacer.SURFACE_OFFSET
 
     /** True when the entire text footprint has backing and an open voxel in front. */
     fun isFlat(placement: WallPlacement, query: WallCellQuery): Boolean {
@@ -47,23 +53,48 @@ object WallSurfaceFold {
         return true
     }
 
+    /** True when the conformed/folded surface along the lyric footprint still has sufficient solid backing. */
+    fun isConformedSupported(placement: WallPlacement, query: WallCellQuery): Boolean {
+        val uSpan = (placement.bounds.maxU - placement.bounds.minU).coerceAtLeast(0.0)
+        val vSpan = (placement.bounds.maxV - placement.bounds.minV).coerceAtLeast(0.0)
+        val midU = (placement.bounds.minU + placement.bounds.maxU) / 2.0
+        val midV = (placement.bounds.minV + placement.bounds.maxV) / 2.0
+        val uSteps = ceil(uSpan).toInt().coerceIn(3, 12)
+        val vSteps = ceil(vSpan).toInt().coerceIn(1, 6)
+        var total = 0
+        var supported = 0
+        for (iu in 0 until uSteps) {
+            val du = (placement.bounds.minU + (iu + 0.5) / uSteps * uSpan) - midU
+            for (iv in 0 until vSteps) {
+                val dv = (placement.bounds.minV + (iv + 0.5) / vSteps * vSpan) - midV
+                val res = resolveDetailed(placement, du, dv, WallLyricPlacer.SURFACE_OFFSET, query)
+                if (res.unloaded) return false
+                if (res.supported) supported++
+                total++
+            }
+        }
+        return total > 0 && supported * 3 >= total * 2
+    }
+
     /** Follow the surface vertically, then horizontally in the resulting frame. */
     fun resolve(
         placement: WallPlacement, du: Double, dv: Double, surfaceOffset: Double, query: WallCellQuery,
-    ): FoldedGlyphPose {
+    ): FoldedGlyphPose = resolveDetailed(placement, du, dv, surfaceOffset, query).pose
+
+    private fun resolveDetailed(
+        placement: WallPlacement, du: Double, dv: Double, surfaceOffset: Double, query: WallCellQuery,
+    ): FoldedResolveResult {
         var point = placement.wallAnchor
         var frame = frameFor(placement.face, placement.yawDeg)
-        var backing = initialBacking(placement, frame.normal)
+        var backing = backingAt(placement, frame.normal, point)
         val allowFoliage = placement.foliage
+        val concaveNudge = if (surfaceOffset > 0.0) CONCAVE_CLEARANCE else 0.0
 
         fun walk(distance: Double, alongU: Boolean) {
             if (distance == 0.0 || !distance.isFinite()) return
             val sign = if (distance < 0.0) -1 else 1
             var direction = (if (alongU) frame.uAxis else frame.vAxis) * sign
             if (direction == WallInt3(0, 0, 0)) return
-            // At a starting seam, use the cell in the direction of travel.
-            // This is floor(coord) for positive travel and ceil(coord) - 1 for negative travel.
-            if (direction.distanceToEdge(point, backing) == 0.0) backing += direction
             var remaining = abs(distance)
             var folds = 0
             while (remaining > 0.0) {
@@ -105,20 +136,81 @@ object WallSurfaceFold {
                 folds++
                 if (concave) {
                     backing = frontNext
-                    point = point.advance(direction, surfaceOffset)
+                    point = point.advance(direction, concaveNudge)
                 }
             }
         }
 
-        walk(dv, alongU = false)
-        walk(du, alongU = true)
-        return FoldedGlyphPose(point.advance(frame.normal, surfaceOffset), frame)
+        if (placement.face.ny == 0) {
+            val targetY = placement.wallAnchor.y + dv
+            val rowPoint = WallVec3(placement.wallAnchor.x, targetY, placement.wallAnchor.z)
+            val rowBacking = backingAt(placement, frame.normal, rowPoint)
+            val rowAnchor = reanchor(rowPoint, rowBacking, frame.normal, allowFoliage, query)
+            if (rowAnchor.anchored) {
+                point = rowAnchor.point
+                backing = rowAnchor.backing
+                walk(du, alongU = true)
+            } else if (targetY in placement.bounds.minV..placement.bounds.maxV) {
+                point = rowPoint
+                backing = rowBacking
+                walk(du, alongU = true)
+            } else {
+                val baseAnchor = reanchor(point, backing, frame.normal, allowFoliage, query)
+                point = baseAnchor.point
+                backing = baseAnchor.backing
+                walk(dv, alongU = false)
+                walk(du, alongU = true)
+            }
+        } else {
+            val baseAnchor = reanchor(point, backing, frame.normal, allowFoliage, query)
+            point = baseAnchor.point
+            backing = baseAnchor.backing
+            walk(dv, alongU = false)
+            walk(du, alongU = true)
+        }
+
+        val backCell = query.at(backing)
+        val frontCell = query.at(backing + frame.normal)
+        val unloaded = backCell == WallCell.UNLOADED || frontCell == WallCell.UNLOADED
+        val supported = !unloaded && backCell.supports(allowFoliage) && frontCell.isAirLike()
+        return FoldedResolveResult(FoldedGlyphPose(point.advance(frame.normal, surfaceOffset), frame), supported, unloaded)
     }
 
-    private fun initialBacking(placement: WallPlacement, normal: WallInt3): WallInt3 {
+    private fun reanchor(
+        point: WallVec3, backing: WallInt3, normal: WallInt3, allowFoliage: Boolean, query: WallCellQuery,
+    ): AnchorState {
+        val backCell = query.at(backing)
+        val frontCell = query.at(backing + normal)
+        if (backCell.supports(allowFoliage) && frontCell.isAirLike()) {
+            return AnchorState(point, backing, true)
+        }
+        if (!backCell.supports(allowFoliage)) {
+            if (!backCell.isAirLike()) return AnchorState(point, backing, false)
+            for (depth in 1..MAX_REANCHOR_DEPTH) {
+                val candBack = backing - normal * depth
+                val cell = query.at(candBack)
+                if (cell.supports(allowFoliage)) {
+                    return AnchorState(point.advance(-normal, depth.toDouble()), candBack, true)
+                }
+                if (!cell.isAirLike()) break
+            }
+            return AnchorState(point, backing, false)
+        }
+        for (depth in 1..MAX_REANCHOR_DEPTH) {
+            val candBack = backing + normal * depth
+            val candBackCell = query.at(candBack)
+            val candFrontCell = query.at(candBack + normal)
+            if (candBackCell == WallCell.UNLOADED || candFrontCell == WallCell.UNLOADED) break
+            if (candBackCell.supports(allowFoliage) && candFrontCell.isAirLike()) {
+                return AnchorState(point.advance(normal, depth.toDouble()), candBack, true)
+            }
+        }
+        return AnchorState(point, backing, false)
+    }
+
+    private fun backingAt(placement: WallPlacement, normal: WallInt3, point: WallVec3): WallInt3 {
         fun coord(axis: Int, anchor: Double) = if (axis == 0) floor(anchor).toInt() else placement.planeCoord
-        val (x, y, z) = placement.wallAnchor
-        return WallInt3(coord(normal.x, x), coord(normal.y, y), coord(normal.z, z))
+        return WallInt3(coord(normal.x, point.x), coord(normal.y, point.y), coord(normal.z, point.z))
     }
 }
 
@@ -144,6 +236,7 @@ private fun WallInt3.distanceToEdge(point: WallVec3, backing: WallInt3): Double 
 }
 
 private operator fun WallInt3.plus(other: WallInt3) = WallInt3(x + other.x, y + other.y, z + other.z)
+private operator fun WallInt3.minus(other: WallInt3) = this + (-other)
 private operator fun WallInt3.times(scale: Int) = WallInt3(x * scale, y * scale, z * scale)
 private operator fun WallInt3.unaryMinus() = this * -1
 private fun WallVec3.advance(axis: WallInt3, distance: Double) =

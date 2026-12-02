@@ -126,7 +126,9 @@ private class ClientPlatform(override val configDir: Path) : Platform {
         val world = client.theWorld ?: return WallCell.UNLOADED
         if (y !in 0..255 || !world.blockExists(x, y, z)) return WallCell.UNLOADED
         // The 1.7.10 client chunk provider also reports its placeholder as existing.
-        if (world.getChunkFromBlockCoords(x, z) is EmptyChunk) return WallCell.UNLOADED
+        val chunk = world.getChunkFromBlockCoords(x, z)
+        if (chunk is EmptyChunk) return WallCell.UNLOADED
+        if (chunk.blockStorageArray.getOrNull(y shr 4) == null) return WallCell.OPEN
         return try {
             val block = world.getBlock(x, y, z)
             val meta = world.getBlockMetadata(x, y, z)
@@ -186,19 +188,36 @@ private class ClientPlatform(override val configDir: Path) : Platform {
         val dz = z1 - z0
         val len2 = dx * dx + dy * dy + dz * dz
         if (len2 < 1e-8) return 1.0
-        // 起点会被 func_147447_a 改写，每次都要新建；忽略没有碰撞箱的方块（草、花、火把），不停在液体上
-        val hit = try {
-            world.func_147447_a(
-                Vec3.createVectorHelper(x0, y0, z0), Vec3.createVectorHelper(x1, y1, z1),
-                false, true, false,
-            )
-        } catch (_: RuntimeException) {
-            null
-        } ?: return 1.0
-        if (hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) return 1.0
-        val v = hit.hitVec ?: return 1.0
-        val t = ((v.xCoord - x0) * dx + (v.yCoord - y0) * dy + (v.zCoord - z0) * dz) / len2
-        return t.coerceIn(0.0, 1.0)
+        val len = kotlin.math.sqrt(len2)
+        // Vanilla 1.7.10 func_147447_a caps at 200 voxel steps; chunk long rays into <= 120-block segments.
+        val segments = kotlin.math.max(1, kotlin.math.ceil(len / 120.0).toInt())
+        for (segment in 0 until segments) {
+            val t0 = segment / segments.toDouble()
+            val t1 = (segment + 1) / segments.toDouble()
+            val sx0 = x0 + dx * t0
+            val sy0 = y0 + dy * t0
+            val sz0 = z0 + dz * t0
+            val sx1 = x0 + dx * t1
+            val sy1 = y0 + dy * t1
+            val sz1 = z0 + dz * t1
+            val sdx = sx1 - sx0
+            val sdy = sy1 - sy0
+            val sdz = sz1 - sz0
+            val sLen2 = sdx * sdx + sdy * sdy + sdz * sdz
+            val hit = try {
+                world.func_147447_a(
+                    Vec3.createVectorHelper(sx0, sy0, sz0), Vec3.createVectorHelper(sx1, sy1, sz1),
+                    false, true, false,
+                )
+            } catch (_: RuntimeException) {
+                null
+            } ?: continue
+            if (hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) continue
+            val v = hit.hitVec ?: return t0.coerceIn(0.0, 1.0)
+            val segT = ((v.xCoord - sx0) * sdx + (v.yCoord - sy0) * sdy + (v.zCoord - sz0) * sdz) / sLen2
+            return (t0 + (t1 - t0) * segT.coerceIn(0.0, 1.0)).coerceIn(0.0, 1.0)
+        }
+        return 1.0
     }
 
     override val environment: ListenerEnvironment?

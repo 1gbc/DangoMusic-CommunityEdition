@@ -102,6 +102,8 @@ internal class SideLyrics {
         /** HUD 鼠标的位置（窗口像素，y 向下），没调出鼠标时是 -1；指着的那一行会亮起来 */
         val pointerX: Int = -1,
         val pointerY: Int = -1,
+        /** 普通 LRC 借用墙面校准节奏后的逐字时间表 */
+        val activeCharTimes: LongArray? = null,
     )
 
     private var lastNanos = 0L
@@ -387,7 +389,13 @@ internal class SideLyrics {
             val top = cy - blockH / 2f
             val baseline = top + size * 0.86f
             val isCurrent = r - 1 == f.index
-            val sung = if (isCurrent) line.sungCharacters(f.positionMs, f.lines.getOrNull(r)?.timeMs ?: Long.MAX_VALUE) else null
+            val sung = if (isCurrent) {
+                if (line.words.isNullOrEmpty() && f.activeCharTimes != null && f.activeCharTimes.isNotEmpty()) {
+                    scheduledSungCharacters(f.positionMs - line.timeMs, f.activeCharTimes)
+                } else {
+                    line.sungCharacters(f.positionMs, f.lines.getOrNull(r)?.timeMs ?: Long.MAX_VALUE)
+                }
+            } else null
             // 刚唱完的那行往上滚时慢慢暗下去
             // HUD 鼠标指着的那一行：像当前行一样亮，提示单击会跳到这里
             val hl = r == hoverRow
@@ -510,6 +518,16 @@ internal class SideLyrics {
         }
         shifts[key] = next
         return next
+    }
+
+    private fun scheduledSungCharacters(elapsedMs: Long, charTimes: LongArray): Float {
+        if (charTimes.isEmpty() || elapsedMs < 0L) return 0f
+        var count = 0f
+        for (at in charTimes) {
+            if (elapsedMs < at) break
+            count += ((elapsedMs - at) / 140f).coerceIn(0f, 1f)
+        }
+        return count
     }
 
     /** 唱到的位置离行首多远（[sung] 是唱过的字数，小数部分是正在唱的那个字唱了多少） */

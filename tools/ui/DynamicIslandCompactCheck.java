@@ -32,8 +32,8 @@ public class DynamicIslandCompactCheck {
         var animations = (BooleanValue)field(DynamicIslandModule.class,"islandAnimations").get(island);
         var background = (IntValue)field(DynamicIslandModule.class,"islandBackground").get(island);
         var fontChoice = (TextValue)field(DynamicIslandModule.class,"islandFont").get(island);
-        check(layout.getValue()==1 && layout.getDefault()==1 && !animations.getDefault(),
-            "Fresh installation uses the mini capsule and disables optional animations");
+        check(layout.getValue()==3 && layout.getDefault()==3 && !animations.getDefault(),
+            "Fresh installation defaults to the lyric capsule and disables optional animations");
         check(background.getValue()==2 && background.getDefault()==2,
             "Fresh installation uses flowing cover colors");
         check(fontChoice.getDefault().isEmpty(), "An unset HUD font keeps default track typography");
@@ -41,8 +41,22 @@ public class DynamicIslandCompactCheck {
         check(((BooleanValue)field(LyricsModule.class, "stayOnScreen").get(lyrics)).getDefault(),
             "3D lyrics default to staying on screen");
         var smooth = (BooleanValue)field(LyricsModule.class, "smoothFont").get(lyrics);
+        var wallSmooth = (BooleanValue)field(LyricsModule.class, "wallSmoothFont").get(lyrics);
+        var sideSmooth = (BooleanValue)field(LyricsModule.class, "sideSmoothFont").get(lyrics);
+        var wallWordPop = (BooleanValue)field(LyricsModule.class, "wallWordPop").get(lyrics);
+        var wallLook = (IntValue)field(LyricsModule.class, "wallLook").get(lyrics);
+        var multiLineScale = (FloatValue)field(LyricsModule.class, "multiLineScale").get(lyrics);
+        var worldLyricLayout = (IntValue)field(LyricsModule.class, "worldLyricLayout").get(lyrics);
         var worldFont = (TextValue)field(LyricsModule.class, "lyricFont").get(lyrics);
-        check(!smooth.getDefault() && worldFont.getDefault().isEmpty(), "3D lyrics default to the Minecraft pixel font");
+        var worldWordPop = (BooleanValue)field(LyricsModule.class, "wordPop").get(lyrics);
+        check(!smooth.getDefault() && !wallSmooth.getDefault() && !sideSmooth.getDefault() && worldFont.getDefault().isEmpty(),
+            "All lyric styles default to the Minecraft pixel font");
+        check(!wallWordPop.getDefault() && wallLook.getDefault() == 1,
+            "Wall lyrics default to holographic projection without word pop");
+        check(!worldWordPop.getDefault(),
+            "3D single-line and multi-line lyrics default to word pop disabled");
+        check(Math.abs(multiLineScale.getDefault() - 0.5f) < 1e-4f && worldLyricLayout.getDefault() == 1,
+            "3D multi-line lyrics default to stanza blocks at 0.5 scale");
         var sideFont = (TextValue)field(LyricsModule.class, "sideFont").get(lyrics);
         check(sideFont.getDefault().equals("sys:3ds Light"), "Cockpit lyrics default to the system 3ds Light face");
         var player = new NeteaseMusicModule();
@@ -213,7 +227,7 @@ public class DynamicIslandCompactCheck {
             }
 
             layout.reset();
-            check(layout.getValue()==1, "Resetting the layout restores the mini capsule");
+            check(layout.getValue()==3, "Resetting the layout restores the lyric capsule");
             layout.setValue(0);
             for(int i=0;i<100;i++)draw.run();
             var full = shell.get(0);

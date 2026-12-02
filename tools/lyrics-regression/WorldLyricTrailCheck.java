@@ -279,6 +279,33 @@ public final class WorldLyricTrailCheck {
         check((Double) pushYaw.invoke(stanzaInst, currentBox, aboveBox, 1, 2.0) == 0.0,
             "blocks that clear one another vertically need no sideways push");
 
+        // 10. Plain LRC interlude detection & WallWordPopSchedule sharing for 3D / Capsule / Cockpit
+        Method activeDisplay = internalMethod("activeDisplayIndex");
+        Lyrics plainWithInterlude = new Lyrics(Arrays.asList(
+            new LyricLine(1000L, "line one"),
+            new LyricLine(4000L, "line two"),
+            new LyricLine(7000L, "line three"),
+            new LyricLine(10000L, "line four"),
+            new LyricLine(13000L, "line five"),
+            new LyricLine(16000L, "line six"),
+            new LyricLine(19000L, "before solo"),
+            new LyricLine(38000L, "after solo"),
+            new LyricLine(41000L, "final line")
+        ), "test");
+        check((Integer) worldIndexAt.invoke(lyrics, plainWithInterlude, 20_000L, false) == 6,
+            "plain line stays active while singing before interlude");
+        check((Integer) worldIndexAt.invoke(lyrics, plainWithInterlude, 30_000L, false) == -1,
+            "3D world retires plain line cleanly during calibrated instrumental gap");
+        check((Integer) activeDisplay.invoke(lyrics, plainWithInterlude, 30_000L, 46_000L) == -1,
+            "lyric capsule hides lyric line cleanly during instrumental gap");
+        check((Integer) activeDisplay.invoke(lyrics, plainWithInterlude, 38_500L, 46_000L) == 7,
+            "lyric capsule resumes on next sung line after interlude");
+
+        Method charTimes = method("charTimes", LyricLine.class, long.class, Long.class);
+        long[] enTimes = (long[]) charTimes.invoke(lyrics, new LyricLine(0L, "hold on tight"), 3000L, null);
+        check(enTimes.length == 11 && enTimes[0] == enTimes[3] && enTimes[4] > enTimes[3],
+            "shared charTimes keeps English words grouped using WallWordPopSchedule");
+
         System.out.println("World lyric multi-preview queue, immediate timed fadeout, same-sphere collision solver & stanza blocks passed.");
     }
 
