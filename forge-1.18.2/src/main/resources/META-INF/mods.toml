@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[40,)"
+license="GPL-3.0-only"
+issueTrackerURL="https://github.com/1gbc/DangoMusic-CommunityEdition/issues"
+
+[[mods]]
+modId="dangomusicce"
+version="${version}"
+displayName="DangoMusic Community Edition"
+displayURL="https://github.com/1gbc/DangoMusic-CommunityEdition"
+authors="Sorihiko, DangoMusic Community Edition contributors"
+description='''DangoMusic Community Edition for Minecraft 1.18.2 Forge.
+Music player, lyrics, HUD and optional nearby sharing/listening rooms.'''
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.dangomusicce]]
+modId="forge"
+mandatory=true
+versionRange="[40.3.11,41)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.dangomusicce]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.18.2,1.19)"
+ordering="NONE"
+side="BOTH"

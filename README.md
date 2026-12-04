@@ -2,6 +2,8 @@
 
 # DangoMusic Community Edition
 
+Minecraft **1.18.2 / Forge** 移植的构建、安装及验证说明见 [forge-1.18.2/README.md](forge-1.18.2/README.md)。
+
 玩 GTNH 肝产线、等合成、挂机器的时候太安静？不如直接把网易云音乐和 Apple Music 搬进 Minecraft 1.7.10 里。
 
 这个 Mod 专为 **GT New Horizons** 打造，支持游戏内选歌建队、墙面歌词、3D 世界歌词、驾驶舱歌词（任意模式可自由叠加）、顶部灵动岛、B 站直播间弹幕点歌，还能和同服好友开听歌房一起听。**纯客户端单装就能用**，服务端只在需要多人同步听歌时才要装。

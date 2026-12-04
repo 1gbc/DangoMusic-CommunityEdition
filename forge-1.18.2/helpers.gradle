@@ -1,0 +1,43 @@
+// Preserve the existing optional Windows integrations in the installable JAR.
+def dotnet = providers.gradleProperty('dotnetExecutable').getOrElse('dotnet')
+def appleOutput = layout.buildDirectory.dir('apple-player/publish')
+tasks.register('publishApplePlayer', Exec) {
+    inputs.files fileTree('../tools/apple-native-player') { include '*.cs', '*.csproj' }
+    inputs.file '../tools/apple-web-bridge/extension/adapter.js'
+    outputs.dir appleOutput
+    commandLine dotnet, 'publish', '../tools/apple-native-player/AppleNativePlayer.csproj',
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', 'false',
+        '-p:EnableWindowsTargeting=true', '-o', appleOutput.get().asFile.absolutePath
+}
+tasks.register('bundleApplePlayer', Zip) {
+    dependsOn 'publishApplePlayer'
+    archiveFileName = 'windows-x64.zip'
+    destinationDirectory = layout.buildDirectory.dir('apple-player/bundle')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(appleOutput) { include '*.exe', '*.dll', '*.json', 'runtimes/**' }
+    into('licenses') {
+        from('../LICENSE') { rename { 'DangoMusic-GPL-3.0.txt' } }
+        from('../third-party/webview2') { include 'LICENSE.txt', 'NOTICE.txt' }
+    }
+}
+def bilibiliOutput = layout.buildDirectory.dir('bilibili-live/publish')
+tasks.register('publishBilibiliHelper', Exec) {
+    inputs.files fileTree('../tools/bilibili-live-helper') { include '*.cs', '*.csproj' }
+    outputs.dir bilibiliOutput
+    commandLine dotnet, 'publish', '../tools/bilibili-live-helper/BilibiliLiveHelper.csproj',
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', 'false',
+        '-o', bilibiliOutput.get().asFile.absolutePath
+}
+tasks.register('bundleBilibiliHelper', Zip) {
+    dependsOn 'publishBilibiliHelper'
+    archiveFileName = 'windows-x64.zip'
+    destinationDirectory = layout.buildDirectory.dir('bilibili-live/bundle')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(bilibiliOutput) { include '*.exe', '*.dll', '*.json' }
+}
+tasks.processResources {
+    from(tasks.named('bundleApplePlayer')) { into 'assets/dangomusicce/apple-player' }
+    from(tasks.named('bundleBilibiliHelper')) { into 'assets/dangomusicce/bilibili-live' }
+}

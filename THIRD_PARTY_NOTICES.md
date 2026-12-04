@@ -16,6 +16,15 @@
 
 `build.gradle.kts` 将 javazoom、com.jcraft、ZXing、Kotlin 和 annotations 重定位至 `dangomusicce.shadow.*`。这是字节码包名修改，不能把分发副本称为完全未修改。项目的 `core/src/main/java/com/jcraft/jorbis/DangoVorbis.java` 是 VorbisFile 子类适配代码，也须连同构建脚本提供。
 
+### Forge 1.18.2 构建
+
+`forge-1.18.2/` 复用上述 CE 核心依赖，另将 JOML 1.10.5（MIT，Copyright (c) 2015-2022 JOML）重定位到
+`dangomusicce.shadow.joml`。原发行 JAR 的 MIT 文本保留于成品 `META-INF/LICENSE`；
+准确版本源码位于 [JOML 1.10.5](https://github.com/JOML-CI/JOML/tree/1.10.5)。
+该构建使用 Gradle wrapper 8.8（Apache 2.0），仅用于构建，不随 Mod JAR 分发。
+Minecraft 1.18.2、Forge 40.3.11 与 LWJGL 3.2.2 由宿主提供。Windows 助手仍为框架依赖组件，
+不内置 .NET Runtime 或 WebView2 Runtime。
+
 ### LGPL 对应源码与替换路径
 
 当前不依赖“放一份 LGPL 文本就足够”的假设，也不在本次任务擅自转用 GPL 重许可库。正式分发前应完成一条经验证的合规路径：

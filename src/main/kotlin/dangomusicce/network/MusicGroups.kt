@@ -50,6 +50,8 @@ object MusicGroups {
 
     @Synchronized
     fun attach(storeFile: File) {
+        groups.clear()
+        active.clear()
         file = storeFile
         load()
     }

@@ -39,6 +39,10 @@ layout.json
 /core/build/
 /tools/apple-native-player/bin/
 /tools/apple-native-player/obj/
+/tools/bilibili-live-helper/bin/
+/tools/bilibili-live-helper/obj/
+/tools/bilibili-live-helper/tests/bin/
+/tools/bilibili-live-helper/tests/obj/
 /tools/release/__pycache__/
 
 # Keep packaged mods in CI artifacts and GitHub Releases.
