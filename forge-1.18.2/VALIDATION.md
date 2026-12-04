@@ -5,6 +5,10 @@ CE baseline: `c1b4aa8d33489fe65f72820b7b8c34651abc5033` (0.6.7).
 
 The Gradle `test` task covers Mojang/JOML matrix round trips, perspective lyric bounds,
 singular cameras, persisted keyboard mappings, and music room persistence across saves.
+It also checks contiguous relay assembly, malformed chunks, canceled downloads, reused
+transfer IDs, logout/world isolation, concurrency limits and download failures.
+A classloader test rejects client/graphics classes while resolving server components
+and initializing server configuration/state; it does not emulate Forge mod construction.
 The separate `renderTest` task links all seven bundled shader programs and verifies actual
 pixel output through the port's drawing code in a hidden OpenGL context.
 
@@ -13,8 +17,16 @@ reobfuscates the installable JAR for Forge. The unshaded `-dev.jar` is not an in
 
 ## Recorded Results (2026-12-04)
 
-- Windows, Oracle JDK 17.0.1, Forge 40.3.11: `build renderTest` passed.
-- Six regression tests and one OpenGL smoke test passed, with zero failures.
+- Windows, Oracle JDK 17.0.1, Forge 40.3.11: `build renderTest runData` passed.
+- Sixteen regression tests and one OpenGL smoke test passed, with zero failures.
+- `runData` constructs the mod and registers its events/channel under the actual
+  Forge launcher without creating a window. Forge 1.18.2 runs datagen with `Dist.CLIENT`;
+  this is not a client setup/render loop or dedicated-server initialization test.
+- Fixed the preview calling `MouseHandler.grabMouse()`, which in 1.18.2 invokes
+  `setScreen(null)` and immediately removes the preview. The replacement uses the
+  game's cursor-mode API; entering/leaving still needs in-game acceptance.
+- Relay workers now return results to the server tick. Canceled or previous-world
+  jobs cannot repopulate transfers/cache, and old workers remain counted until they exit.
 - The additional gravity-rain case runs the upstream tokenization, physics and surface-probe checks,
   and verifies local text extrusion. The OpenGL test also checks the ring's opaque peak,
   feathered edge and open center.
@@ -24,6 +36,7 @@ reobfuscates the installable JAR for Forge. The unshaded `-dev.jar` is not an in
 - `runServer --nogui` reached the EULA check and exited normally with `eula=false`.
   This verifies launcher setup only: Forge constructs mods after that gate, so it does
   not establish dedicated-server mod initialization or multiplayer compatibility.
+  Forge's GameTest server uses the same EULA gate and was not used to bypass it.
 - `Verify-Artifact.ps1` checks duplicate ZIP entries, Java 17 bytecode compatibility,
   relocated dependencies, incompatible platform references, strict UTF-8 JSON and both helper bundles.
 

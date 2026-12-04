@@ -77,7 +77,7 @@ object NearbyServer {
     private var ticks = 0
 
     fun reset() {
-        states.keys.toList().forEach(Relay::cancelPlayer)
+        Relay.reset()
         states.clear()
         lastSent.clear()
         invites.clear()
@@ -219,7 +219,10 @@ object NearbyServer {
     }
 
     fun tick() {
-        if (!ServerConfig.enabled) return
+        if (!ServerConfig.enabled) {
+            Relay.reset()
+            return
+        }
         val server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() ?: return
         val players = server.playerList.players
         while (true) {
@@ -642,7 +645,7 @@ object NearbyServer {
         )
 
         private val transfers = ConcurrentHashMap<Pair<UUID, Int>, Transfer>()
-        private val fetching = java.util.concurrent.atomic.AtomicInteger(0)
+        private val downloads = RelayDownloadQueue()
         private val cache = LinkedHashMap<String, ByteArray>(4, 0.75f, true)
 
         fun start(listener: ServerPlayer, request: RelayRequest) {
@@ -650,7 +653,7 @@ object NearbyServer {
                 error(listener, request.transferId, "服务器未启用 L3 中转")
                 return
             }
-            if (transfers.size >= ServerConfig.relayMaxListeners) {
+            if (transfers.size + downloads.size >= ServerConfig.relayMaxListeners) {
                 error(listener, request.transferId, "服务器中转人数已满")
                 return
             }
@@ -674,37 +677,24 @@ object NearbyServer {
                 return
             }
             val cacheKey = "${request.trackKey}\u0000$url"
+            val maxBytes = min(ServerConfig.relayMaxMb * 1024 * 1024, NearbyProtocol.MAX_RELAY_BYTES)
             val cached = synchronized(cache) { cache[cacheKey] }
-            if (cached != null) {
+            if (cached != null && cached.size <= maxBytes) {
                 accept(listener, request.transferId, request.trackKey, cached)
                 return
             }
             val source = MusicSource.values().firstOrNull { it.key == track?.source } ?: MusicSource.NETEASE
-            val maxBytes = ServerConfig.relayMaxMb * 1024 * 1024
-            if (fetching.incrementAndGet() > ServerConfig.relayMaxListeners) {
-                fetching.decrementAndGet()
-                error(listener, request.transferId, "服务器中转人数已满")
-                return
+            val allowLocal = ServerConfig.relayAllowLocal
+            val started = downloads.start(
+                RelayDownloadQueue.Key(listener.uuid, request.transferId),
+                request.trackKey, cacheKey, ServerConfig.relayMaxListeners,
+            ) {
+                NearbyMedia.download(
+                    url, NearbyMedia.referer(source), maxBytes,
+                    allowed = { candidate -> NearbyMedia.isAllowedRelayHost(candidate.toString(), allowLocal) },
+                )
             }
-            Thread({
-                try {
-                    val bytes = NearbyMedia.download(
-                        url, NearbyMedia.referer(source), maxBytes,
-                        allowed = { candidate -> NearbyMedia.isAllowedRelayHost(candidate.toString(), ServerConfig.relayAllowLocal) },
-                    )
-                    if (bytes == null || bytes.isEmpty()) {
-                        error(listener, request.transferId, "服务器无法获取该音频地址")
-                        return@Thread
-                    }
-                    synchronized(cache) {
-                        cache[cacheKey] = bytes
-                        while (cache.size > 2) cache.remove(cache.keys.first())
-                    }
-                    accept(listener, request.transferId, request.trackKey, bytes)
-                } finally {
-                    fetching.decrementAndGet()
-                }
-            }, "Dango-RelayFetch").apply { isDaemon = true }.start()
+            if (!started) error(listener, request.transferId, "服务器中转人数已满")
         }
 
         private fun accept(listener: ServerPlayer, id: Int, trackKey: String, bytes: ByteArray) {
@@ -713,6 +703,26 @@ object NearbyServer {
         }
 
         fun tick(players: List<ServerPlayer>) {
+            if (!ServerConfig.relayEnabled) {
+                reset()
+                return
+            }
+            for (result in downloads.drain()) {
+                val listener = players.firstOrNull { it.uuid == result.key.player } ?: continue
+                val state = states[listener.uuid] ?: continue
+                val group = activeGroup(listener.uuid, state.prefs)
+                if (visibleHosts(listener, state, group).none { it.first.now.track?.key == result.trackKey }) continue
+                val bytes = result.bytes
+                if (bytes == null) {
+                    error(listener, result.key.transfer, "服务器无法获取该音频地址")
+                    continue
+                }
+                synchronized(cache) {
+                    cache[result.cacheKey] = bytes
+                    while (cache.size > 2) cache.remove(cache.keys.first())
+                }
+                accept(listener, result.key.transfer, result.trackKey, bytes)
+            }
             if (transfers.isEmpty()) return
             val online = players.mapTo(HashSet()) { it.uuid }
             val finished = ArrayList<Pair<UUID, Int>>()
@@ -737,11 +747,19 @@ object NearbyServer {
         }
 
         fun cancel(listener: UUID, id: Int) {
+            downloads.cancel(RelayDownloadQueue.Key(listener, id))
             transfers.remove(listener to id)
         }
 
         fun cancelPlayer(listener: UUID) {
+            downloads.cancelPlayer(listener)
             transfers.keys.removeIf { it.first == listener }
+        }
+
+        fun reset() {
+            downloads.clear()
+            transfers.clear()
+            synchronized(cache) { cache.clear() }
         }
 
         private fun error(listener: ServerPlayer, id: Int, text: String) {

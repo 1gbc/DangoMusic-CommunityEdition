@@ -1,6 +1,7 @@
 package dangomusicce.platform
 
 import com.mojang.authlib.GameProfile
+import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.vertex.PoseStack
 import dangomusicce.DangoMusic
 import dangomusicce.i18n.I18n
@@ -51,7 +52,9 @@ class FreecamScreen(private val parent: Screen) : Screen(TextComponent("DangoMus
         mc.options.cameraType = CameraType.FIRST_PERSON
         mc.cameraEntity = copy
         KeyMapping.releaseAll()
-        mc.mouseHandler.grabMouse()
+        // MouseHandler.grabMouse() calls setScreen(null), which removes this preview.
+        InputConstants.grabOrReleaseMouse(mc.window.window, GLFW.GLFW_CURSOR_DISABLED,
+            mc.mouseHandler.xpos(), mc.mouseHandler.ypos())
     }
 
     private fun valid() = mc.level === entryLevel && mc.player === entryPlayer &&
@@ -141,7 +144,8 @@ class FreecamScreen(private val parent: Screen) : Screen(TextComponent("DangoMus
             mc.cameraEntity = oldCamera?.takeIf { it.level === mc.level } ?: mc.player
         }
         mc.options.cameraType = oldPerspective
-        mc.mouseHandler.releaseMouse()
+        InputConstants.grabOrReleaseMouse(mc.window.window, GLFW.GLFW_CURSOR_NORMAL,
+            mc.window.screenWidth / 2.0, mc.window.screenHeight / 2.0)
         KeyMapping.releaseAll()
         heldKeys.clear()
         if (active === this) active = null

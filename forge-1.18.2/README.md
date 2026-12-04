@@ -5,7 +5,7 @@
 
 ## 安装
 
-将本目录 `build/libs/dangomusicce-0.6.7-dev.1-1.18.2-forge.jar` 放入目标实例的 `mods/`。
+将本目录 `build/libs/` 中当前版本的 `dangomusicce-<version>-1.18.2-forge.jar` 放入目标实例的 `mods/`。
 不要安装 `-dev.jar`，也不要与 GTNH 版或其他版本的 DangoMusic 同时安装。
 
 播放器、搜索、歌词、灵动岛和点歌台只需客户端安装。附近共享、听歌房需要服务端及参与玩家安装兼容的此版本。
@@ -38,6 +38,8 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 ./gradlew test
 # 隐藏 GLFW 窗口，验证 GLSL 链接和实际绘制像素；Linux CI 使用 xvfb-run。
 ./gradlew renderTest
+# 无窗口运行 Forge 数据生成入口，检查模组构造及事件注册。
+./gradlew runData
 # 开发环境运行
 ./gradlew runClient
 ./gradlew runServer
@@ -51,6 +53,7 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 - 贴墙歌词使用加载中的区块几何、世界深度测试和带深度的发光遮罩。
 - 将附近共享和听歌房移植到可选 Forge SimpleChannel，保留消息大小限制、主线程处理与服务端策略。
 - 切换房间存储文件时清空内存状态，避免集成服务器在不同存档间继承旧房间。
+- 预览视角保留自己的界面，退出时恢复光标；音频中转在取消、退出或切换存档后丢弃旧下载结果，并校验分片偏移与总长度。
 
 `src/main/kotlin` 下与游戏无关的部分及 `core/` 由构建直接复用；本目录的同名文件只替换需要适配的类。
 `syncSharedSources` 将共享代码复制到构建输出目录，不修改上游源文件。

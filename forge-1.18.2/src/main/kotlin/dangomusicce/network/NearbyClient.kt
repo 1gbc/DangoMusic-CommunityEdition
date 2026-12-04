@@ -28,8 +28,6 @@ import dangomusicce.music.MusicPlayer
 import dangomusicce.music.PlaybackView
 import dangomusicce.music.MusicSources
 import dangomusicce.music.NearbyAudioPlayer
-import java.io.ByteArrayOutputStream
-import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -50,8 +48,7 @@ object NearbyClient {
 
     private class PendingRelay(
         val queue: ArrayBlockingQueue<RelayResult>,
-        val out: ByteArrayOutputStream,
-        var received: Int = 0,
+        val assembly: RelayAssembly = RelayAssembly(),
     )
 
     @Volatile private var connected = false
@@ -526,22 +523,18 @@ object NearbyClient {
                 NearbyProtocol.S2C.RELAY_DATA -> {
                     val chunk = NetworkBootstrap.gson.fromJson(json, RelayChunk::class.java) ?: return
                     val pending = pendingRelays[chunk.transferId] ?: return
-                    val bytes = try {
-                        Base64.getDecoder().decode(chunk.data)
-                    } catch (_: IllegalArgumentException) {
-                        null
-                    } ?: return
                     synchronized(pending) {
-                        if (pending.received + bytes.size > NearbyProtocol.MAX_RELAY_BYTES) {
+                        val result = try {
+                            pending.assembly.append(chunk)
+                        } catch (_: IllegalArgumentException) {
                             pendingRelays.remove(chunk.transferId)
                             pending.queue.offer(RelayResult(null))
+                            DangoLogger.warn("DangoMusic relay rejected an invalid chunk")
                             return
                         }
-                        pending.received += bytes.size
-                        pending.out.write(bytes)
-                        if (chunk.total > 0 && pending.received >= chunk.total) {
+                        if (result != null) {
                             pendingRelays.remove(chunk.transferId)
-                            pending.queue.offer(RelayResult(pending.out.toByteArray()))
+                            pending.queue.offer(RelayResult(result))
                         }
                     }
                 }
@@ -712,7 +705,7 @@ object NearbyClient {
         if (!available || welcome?.relay != true) return null
         val id = relayIds.getAndIncrement()
         val queue = ArrayBlockingQueue<RelayResult>(1)
-        pendingRelays[id] = PendingRelay(queue, ByteArrayOutputStream())
+        pendingRelays[id] = PendingRelay(queue)
         NetworkBootstrap.sendToServer(
             NearbyProtocol.C2S.RELAY_REQUEST,
             RelayRequest(id, trackKey, url)

@@ -46,6 +46,8 @@ jobs:
           ./gradlew build --no-daemon
       - name: Verify rendering with Mesa
         run: xvfb-run -a ./gradlew renderTest --no-daemon
+      - name: Verify mod construction with the Forge launcher
+        run: ./gradlew runData --no-daemon
       - name: Verify installable JAR
         shell: pwsh
         run: ./Verify-Artifact.ps1 -Path (Get-Item build/libs/*-1.18.2-forge.jar).FullName
@@ -54,4 +56,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: forge-1.18.2-test-reports
-          path: forge-1.18.2/build/reports/tests/
+          path: |
+            forge-1.18.2/build/reports/tests/
+            forge-1.18.2/run/data/logs/

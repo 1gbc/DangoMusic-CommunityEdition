@@ -17,6 +17,9 @@ kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 minecraft {
     mappings channel: 'official', version: '1.18.2'
     runs {
+        configureEach {
+            jvmArgs '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8'
+        }
         client {
             workingDirectory project.file('run/client')
             mods { dangomusicce { source sourceSets.main } }
@@ -24,6 +27,11 @@ minecraft {
         server {
             workingDirectory project.file('run/server')
             args '--nogui'
+            mods { dangomusicce { source sourceSets.main } }
+        }
+        data {
+            workingDirectory project.file('run/data')
+            args '--mod', 'dangomusicce', '--output', layout.buildDirectory.dir('generated/data').get().asFile.absolutePath
             mods { dangomusicce { source sourceSets.main } }
         }
     }
@@ -93,6 +101,7 @@ tasks.processResources {
 tasks.test {
     useJUnitPlatform { excludeTags 'opengl' }
     systemProperty 'file.encoding', 'UTF-8'
+    doFirst { systemProperty 'dangomusicce.testClasspath', sourceSets.test.runtimeClasspath.asPath }
 }
 tasks.compileTestJava {
     source '../tools/lyrics-regression/GravityRainCheck.java'
