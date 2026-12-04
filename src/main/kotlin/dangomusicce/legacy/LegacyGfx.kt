@@ -155,6 +155,7 @@ object LegacyText : TextCanvas {
     override fun push() = GL11.glPushMatrix()
     override fun pop() = GL11.glPopMatrix()
     override fun translate(x: Float, y: Float) = GL11.glTranslatef(x, y, 0f)
+    override fun translateZ(z: Float) = GL11.glTranslatef(0f, 0f, z)
     override fun rotate(degrees: Float) = GL11.glRotatef(degrees, 0f, 0f, 1f)
     override fun scale(x: Float, y: Float) = GL11.glScalef(x, y, 1f)
 
@@ -326,6 +327,38 @@ object LegacyWorld : WorldView {
         GlStateManager.bindTexture(0)
         GlStateManager.color(1f, 1f, 1f, 1f)
         LegacyGfx.prepareTextState()
+    }
+
+    override fun drawRing(
+        rx: Double, ry: Double, rz: Double,
+        innerRadius: Float, outerRadius: Float,
+        r: Float, g: Float, b: Float, a: Float,
+        segments: Int,
+    ) {
+        if (a <= 0.005f || outerRadius <= innerRadius || segments < 8) return
+        val midRadius = (innerRadius + outerRadius) * 0.5f
+        GlStateManager.disableTexture2D()
+        val prevShade = GL11.glGetInteger(GL11.GL_SHADE_MODEL)
+        GL11.glShadeModel(GL11.GL_SMOOTH)
+        fun emitBand(r0: Float, a0: Float, r1: Float, a1: Float) {
+            GL11.glBegin(GL11.GL_TRIANGLE_STRIP)
+            for (i in 0..segments) {
+                val angle = (i.toDouble() / segments) * (Math.PI * 2.0)
+                val cx = kotlin.math.cos(angle).toDouble()
+                val sz = kotlin.math.sin(angle).toDouble()
+                GL11.glColor4f(r, g, b, a0)
+                GL11.glVertex3d(rx + cx * r0, ry, rz + sz * r0)
+                GL11.glColor4f(r, g, b, a1)
+                GL11.glVertex3d(rx + cx * r1, ry, rz + sz * r1)
+            }
+            GL11.glEnd()
+        }
+        emitBand(innerRadius, 0f, midRadius, a)
+        emitBand(midRadius, a, outerRadius, 0f)
+        GL11.glShadeModel(prevShade)
+        GL11.glColor4f(1f, 1f, 1f, 1f)
+        GlStateManager.color(1f, 1f, 1f, 1f)
+        GlStateManager.enableTexture2D()
     }
 }
 

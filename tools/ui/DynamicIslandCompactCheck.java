@@ -49,12 +49,30 @@ public class DynamicIslandCompactCheck {
         var worldLyricLayout = (IntValue)field(LyricsModule.class, "worldLyricLayout").get(lyrics);
         var worldFont = (TextValue)field(LyricsModule.class, "lyricFont").get(lyrics);
         var worldWordPop = (BooleanValue)field(LyricsModule.class, "wordPop").get(lyrics);
-        check(!smooth.getDefault() && !wallSmooth.getDefault() && !sideSmooth.getDefault() && worldFont.getDefault().isEmpty(),
+        var rainSmooth = (BooleanValue)field(LyricsModule.class, "rainSmoothFont").get(lyrics);
+        var rainFont = (TextValue)field(LyricsModule.class, "rainFont").get(lyrics);
+        var rainRipple = (BooleanValue)field(LyricsModule.class, "rainRipple").get(lyrics);
+        var rainScale = (FloatValue)field(LyricsModule.class, "rainScale").get(lyrics);
+        var rainLook = (IntValue)field(LyricsModule.class, "rainLook").get(lyrics);
+        var rainSplit = (BooleanValue)field(LyricsModule.class, "rainSplitColumns").get(lyrics);
+        var rainLatinMode = (IntValue)field(LyricsModule.class, "rainLatinMode").get(lyrics);
+        var rainLines = (IntValue)field(LyricsModule.class, "rainLines").get(lyrics);
+        var rainRippleScale = (FloatValue)field(LyricsModule.class, "rainRippleScale").get(lyrics);
+        var rainDistance = (FloatValue)field(LyricsModule.class, "rainDistance").get(lyrics);
+        var rainDropHeight = (FloatValue)field(LyricsModule.class, "rainDropHeight").get(lyrics);
+        check(!smooth.getDefault() && !wallSmooth.getDefault() && !sideSmooth.getDefault() && !rainSmooth.getDefault()
+                && worldFont.getDefault().isEmpty() && rainFont.getDefault().isEmpty(),
             "All lyric styles default to the Minecraft pixel font");
         check(!wallWordPop.getDefault() && wallLook.getDefault() == 1,
             "Wall lyrics default to holographic projection without word pop");
         check(!worldWordPop.getDefault(),
             "3D single-line and multi-line lyrics default to word pop disabled");
+        check(rainRipple.getDefault() && rainScale.getDefault() == 0f && rainLook.getDefault() == 1
+                && !rainSplit.getDefault() && rainLatinMode.getDefault() == 0 && rainLines.getDefault() == 1
+                && rainLines.getMaxRange() == 8
+                && rainDistance.getMaxRange() == 32f && rainDropHeight.getMaxRange() == 32f
+                && rainRippleScale.getDefault() < 0.495f,
+            "Gravity rain defaults to auto size, holographic glow, single column per line, word-grouped English, 1 line (max 8), [8,32] range, and auto ripple scale");
         check(Math.abs(multiLineScale.getDefault() - 0.5f) < 1e-4f && worldLyricLayout.getDefault() == 1,
             "3D multi-line lyrics default to stanza blocks at 0.5 scale");
         var sideFont = (TextValue)field(LyricsModule.class, "sideFont").get(lyrics);

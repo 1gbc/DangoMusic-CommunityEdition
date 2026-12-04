@@ -167,6 +167,8 @@ object NeteaseApi {
                 if (uid <= 0) null else NeteasePlayerRequest.cloudLyric(JsonObject().apply {
                     addProperty("userId", uid); addProperty("songId", id)
                     addProperty("lv", -1); addProperty("kv", -1)
+                    addProperty("tv", -1); addProperty("rv", -1)
+                    addProperty("yv", -1); addProperty("yrv", -1)
                 }, cookieHeader())
             }
         },

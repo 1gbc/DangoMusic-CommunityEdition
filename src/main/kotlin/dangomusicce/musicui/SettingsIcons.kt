@@ -201,6 +201,31 @@ internal object SettingsIcons {
         },
     )
 
+    val gravityRain = DualLayerIcon(
+        base = VectorIcon.path(strokeWidth = WIREFRAME_STROKE) {
+            move(4.2, 17.6)
+            curve(4.2, 14.9, 19.8, 14.9, 19.8, 17.6)
+            curve(19.8, 20.3, 4.2, 20.3, 4.2, 17.6)
+            close()
+            move(7.7, 17.6)
+            curve(7.7, 16.2, 16.3, 16.2, 16.3, 17.6)
+            curve(16.3, 19.0, 7.7, 19.0, 7.7, 17.6)
+            close()
+        },
+        ink = VectorIcon.path(strokeWidth = INK_STROKE) {
+            move(7.0, 4.2)
+            line(7.0, 10.2)
+            move(12.0, 3.4)
+            line(12.0, 13.8)
+            move(17.0, 5.8)
+            line(17.0, 11.4)
+            move(7.0, 12.5)
+            line(7.0, 13.1)
+            move(17.0, 13.6)
+            line(17.0, 14.2)
+        },
+    )
+
     val both3dCockpit = DualLayerIcon(
         base = VectorIcon.path(strokeWidth = WIREFRAME_STROKE) {
             move(2.0, 8.8)

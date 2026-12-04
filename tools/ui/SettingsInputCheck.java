@@ -43,6 +43,9 @@ public final class SettingsInputCheck {
         if (!List.of("Full card", "Mini capsule", "Slim bar", "Lyric capsule").equals(choices.get("islandLayout"))) {
             throw new AssertionError("Island style names must match the four persisted layout IDs");
         }
+        if (!List.of("By word", "By letter").equals(choices.get("rainLatinMode"))) {
+            throw new AssertionError("Gravity rain English mode choices must include By word and By letter");
+        }
     }
 
     private static Field field(Class<?> owner, String name) throws Exception {
