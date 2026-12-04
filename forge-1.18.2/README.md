@@ -1,11 +1,11 @@
 # DangoMusic Community Edition · Forge 1.18.2
 
-独立的 Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 移植，基于 CE 0.6.6。
+独立的 Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 移植，基于 CE 0.6.7。
 原来的 GTNH 构建保留在仓库根目录，本目录使用自己的 Gradle 8.8 wrapper。
 
 ## 安装
 
-将本目录 `build/libs/dangomusicce-0.6.6-dev.1-1.18.2-forge.jar` 放入目标实例的 `mods/`。
+将本目录 `build/libs/dangomusicce-0.6.7-dev.1-1.18.2-forge.jar` 放入目标实例的 `mods/`。
 不要安装 `-dev.jar`，也不要与 GTNH 版或其他版本的 DangoMusic 同时安装。
 
 播放器、搜索、歌词、灵动岛和点歌台只需客户端安装。附近共享、听歌房需要服务端及参与玩家安装兼容的此版本。
@@ -45,7 +45,7 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 
 ## 适配范围
 
-- 保留 CE 0.6.6 的音乐核心、曲库/队列、设置页、中文翻译和多模式歌词。
+- 保留 CE 0.6.7 的音乐核心、曲库/队列、设置页、中文翻译和多模式歌词，包括重力雨、立体厚度与落地涟漪。
 - 将 LWJGL 2 输入与固定管线绘制替换为 GLFW / OpenGL 3.2；增加 Mojang/JOML 矩阵转换。
 - 适配屏幕事件、中文输入焦点、动态纹理、Tab 避让、F1 显示策略、HUD 拖动和调试自由视角。
 - 贴墙歌词使用加载中的区块几何、世界深度测试和带深度的发光遮罩。
@@ -56,6 +56,6 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 `syncSharedSources` 将共享代码复制到构建输出目录，不修改上游源文件。
 
 现代渲染适配源自同仓库 `port/neoforge-1.21.x` 的提交 `413888bc8b2172b05247ac962b1106d4f45b1d24`，
-再针对 1.18.2 和 CE 0.6.6 调整。原作者、许可证与第三方声明保留，JOML 的 MIT 许可证包含于成品 `META-INF/LICENSE`。
+再针对 1.18.2 和 CE 0.6.7 调整。原作者、许可证与第三方声明保留，JOML 的 MIT 许可证包含于成品 `META-INF/LICENSE`。
 
 验证范围与尚未进行的账号/实机检查见 [VALIDATION.md](VALIDATION.md)。

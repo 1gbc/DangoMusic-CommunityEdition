@@ -144,24 +144,42 @@ object AppleLyrics {
             val p = paragraphs.item(i) as Element
             val begin = time(p.getAttribute("begin")) ?: return@mapNotNull null
             val words = ArrayList<LyricWord>()
+            val plainBody = StringBuilder()
+            var translationText: String? = null
+            var romanizationText: String? = null
             var complete = true
             fun collect(node: Node) {
                 if (node is Element) {
                     val role = node.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "role")
-                    if (role.contains("translation") || role.contains("romanization")) return
+                    if (role.contains("translation")) {
+                        val t = node.textContent.trim()
+                        if (t.isNotEmpty() && translationText == null) translationText = t
+                        return
+                    }
+                    if (role.contains("romanization")) {
+                        val r = node.textContent.trim()
+                        if (r.isNotEmpty() && romanizationText == null) romanizationText = r
+                        return
+                    }
                     val start = time(node.getAttribute("begin"))
                     val end = time(node.getAttribute("end")) ?: time(node.getAttribute("dur"))?.let { start?.plus(it) }
                     if (node !== p && start != null && end != null && start >= begin && end > start) {
-                        words += LyricWord(start, end-start, node.textContent)
+                        val text = node.textContent
+                        words += LyricWord(start, end-start, text)
+                        plainBody.append(text)
                         return
                     }
                 }
-                if (node.nodeType == Node.TEXT_NODE && !node.textContent.isNullOrBlank()) complete = false
+                if (node.nodeType == Node.TEXT_NODE) {
+                    val raw = node.textContent.orEmpty()
+                    if (raw.isNotBlank()) complete = false
+                    plainBody.append(raw)
+                }
                 for (j in 0 until node.childNodes.length) collect(node.childNodes.item(j))
             }
             collect(p)
-            val body = if (complete && words.isNotEmpty()) words.joinToString("") { it.text } else p.textContent.trim()
-            if (body.isBlank()) null else LyricLine(begin,body,words.takeIf { complete && it.isNotEmpty() })
+            val body = if (complete && words.isNotEmpty()) words.joinToString("") { it.text } else plainBody.toString().trim()
+            if (body.isBlank()) null else LyricLine(begin, body, words.takeIf { complete && it.isNotEmpty() }, translationText, romanizationText)
         }.sortedBy { it.timeMs }
     } catch (_: Exception) { emptyList() }
 }

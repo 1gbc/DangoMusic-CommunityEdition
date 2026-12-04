@@ -94,6 +94,9 @@ tasks.test {
     useJUnitPlatform { excludeTags 'opengl' }
     systemProperty 'file.encoding', 'UTF-8'
 }
+tasks.compileTestJava {
+    source '../tools/lyrics-regression/GravityRainCheck.java'
+}
 
 def nativeClassifier = System.getProperty('os.name').toLowerCase().contains('windows') ?
     'natives-windows' : 'natives-linux'

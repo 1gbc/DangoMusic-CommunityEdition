@@ -178,6 +178,10 @@ object ModernText : TextCanvas {
         Fixed.pose.translate(x, y, 0f)
     }
 
+    override fun translateZ(z: Float) {
+        Fixed.pose.translate(0f, 0f, z)
+    }
+
     override fun rotate(degrees: Float) {
         Fixed.pose.rotateZ(Math.toRadians(degrees.toDouble()).toFloat())
     }
@@ -391,6 +395,43 @@ object ModernWorld : WorldView {
     override fun resync() {
         Fixed.color(1f, 1f, 1f, 1f)
         worldState()
+    }
+
+    override fun drawRing(
+        rx: Double, ry: Double, rz: Double,
+        innerRadius: Float, outerRadius: Float,
+        r: Float, g: Float, b: Float, a: Float,
+        segments: Int,
+    ) {
+        if (a <= 0.005f || outerRadius <= innerRadius || segments < 8) return
+        Fixed.push()
+        try {
+            Fixed.pose.translate(rx.toFloat(), ry.toFloat(), rz.toFloat())
+                .rotateX((Math.PI / 2).toFloat())
+            val middle = (innerRadius + outerRadius) * 0.5f
+            fun band(r0: Float, a0: Float, r1: Float, a1: Float) {
+                Imm.begin(false)
+                for (i in 0 until segments) {
+                    val first = i.toDouble() / segments * Math.PI * 2
+                    val next = (i + 1).toDouble() / segments * Math.PI * 2
+                    fun vertex(radius: Float, angle: Double, alpha: Float) {
+                        Fixed.color(r, g, b, alpha)
+                        Imm.vertex((kotlin.math.cos(angle) * radius).toFloat(),
+                            (kotlin.math.sin(angle) * radius).toFloat())
+                    }
+                    vertex(r0, first, a0)
+                    vertex(r1, first, a1)
+                    vertex(r1, next, a1)
+                    vertex(r0, next, a0)
+                }
+                Imm.endFixed()
+            }
+            band(innerRadius, 0f, middle, a)
+            band(middle, a, outerRadius, 0f)
+        } finally {
+            Fixed.pop()
+            Fixed.color(1f, 1f, 1f, 1f)
+        }
     }
 }
 

@@ -1081,3 +1081,33 @@ Click to combine multiple modes	点击多选叠加
 Wall settings	墙面歌词设置
 3D settings	3D 歌词设置
 Cockpit settings	驾驶舱歌词设置
+Random	随机
+Simultaneous rain lines	同时显示句数
+How many lyric lines hang together before falling	同屏最多留着几句歌词雨滴
+Rain look	雨滴质感
+Clean solid drops or holographic neon glow	选择素雅实色，或带全息霓虹发光
+Clean	素雅实色
+Holographic glow	全息发光
+Split long columns	长句自动分列
+Wrap long lines into 2-3 right-to-left columns	开启后长句拆成 2–3 列，从右往左读
+Gravity rain	重力雨
+Raindrops	重力雨
+Gravity rain settings	重力雨设置
+Rain text size	雨滴字号大小
+Auto at left (farther is larger), fixed size to the right	最左自动（远大近小），向右固定字号
+Rain distance	雨幕距离
+Front-to-back spawn distance; leftmost is random	最左随机前后距离，向右固定格数
+Drop height	初始下落高度
+Starting height above view; leftmost is random	最左随机高低落点，向右固定高度
+Rain spread	横向散布角度
+Horizontal angle spread; leftmost is random	最左全屏随机散布，向右限制角度
+Ground ripples	落地水波涟漪
+Show matching-color ripples on block impact	落地时散开与文字同色的水波涟漪
+Ripple size	涟漪扩散大小
+Random by column length at left, fixed multiplier to the right	最左随字数随机大小，向右固定倍率
+Rain lyric font	重力雨字体
+Independent font for gravity rain lyrics	重力雨独立字体（支持像素或平滑字体）
+English drops	英文排列
+Group English words or drop letter by letter	英文按完整单词或逐字母竖排下落
+By word	按单词
+By letter	按字母

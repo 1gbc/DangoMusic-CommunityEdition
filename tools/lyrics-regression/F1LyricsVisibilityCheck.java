@@ -43,9 +43,10 @@ public final class F1LyricsVisibilityCheck {
         check(lyricStyle.getValue() == 4 && (Boolean) wallVisible.invoke(lyrics),
             "toggleLyrics restores STYLE_WALL = 4 from styleBeforeOff");
 
-        // Arbitrary multi-mode combinations (WALL + COCKPIT, WALL + WORLD + COCKPIT) & toggleLyrics restoration
+        // Arbitrary multi-mode combinations (WALL + COCKPIT, WALL + WORLD + COCKPIT, GRAVITY_RAIN) & toggleLyrics restoration
         Method worldVisible = noArgMethod(LyricsModule.class, "worldVisible");
         Method sideVisible = noArgMethod(LyricsModule.class, "sideVisible");
+        Method rainVisible = noArgMethod(LyricsModule.class, "rainVisible");
         Method lyricsHidden = noArgMethod(LyricsModule.class, "lyricsHidden");
         Method toggleMode = Arrays.stream(LyricsModule.class.getDeclaredMethods())
             .filter(it -> it.getName().split("\\$", 2)[0].equals("toggleMode"))
@@ -56,23 +57,31 @@ public final class F1LyricsVisibilityCheck {
         Object wallEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "WALL");
         Object worldEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "WORLD");
         Object cockpitEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "COCKPIT");
+        Object rainEnum = Enum.valueOf(lyricModeClass.asSubclass(Enum.class), "GRAVITY_RAIN");
 
         clearModes.invoke(lyrics);
-        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && !(Boolean) sideVisible.invoke(lyrics),
+        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics)
+                && !(Boolean) sideVisible.invoke(lyrics) && !(Boolean) rainVisible.invoke(lyrics),
             "clearModes turns off all lyric modes");
+        toggleMode.invoke(lyrics, rainEnum);
+        check((Boolean) rainVisible.invoke(lyrics) && !(Boolean) wallVisible.invoke(lyrics),
+            "GRAVITY_RAIN standalone mode works");
         toggleMode.invoke(lyrics, wallEnum);
-        toggleMode.invoke(lyrics, cockpitEnum);
-        check((Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
-            "WALL + COCKPIT arbitrary combination works");
+        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) rainVisible.invoke(lyrics),
+            "GRAVITY_RAIN + WALL combination works");
         toggleMode.invoke(lyrics, worldEnum);
-        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
-            "WALL + WORLD + COCKPIT triple combination works");
+        toggleMode.invoke(lyrics, cockpitEnum);
+        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics)
+                && (Boolean) sideVisible.invoke(lyrics) && (Boolean) rainVisible.invoke(lyrics),
+            "Four-mode combination works");
         toggleLyrics.invoke(lyrics);
-        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics) && !(Boolean) sideVisible.invoke(lyrics),
-            "toggleLyrics hides triple combination cleanly");
+        check(!(Boolean) wallVisible.invoke(lyrics) && !(Boolean) worldVisible.invoke(lyrics)
+                && !(Boolean) sideVisible.invoke(lyrics) && !(Boolean) rainVisible.invoke(lyrics),
+            "toggleLyrics hides four-mode combination cleanly");
         toggleLyrics.invoke(lyrics);
-        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics) && (Boolean) sideVisible.invoke(lyrics),
-            "toggleLyrics restores exact triple combination");
+        check((Boolean) wallVisible.invoke(lyrics) && (Boolean) worldVisible.invoke(lyrics)
+                && (Boolean) sideVisible.invoke(lyrics) && (Boolean) rainVisible.invoke(lyrics),
+            "toggleLyrics restores exact four-mode combination");
         clearModes.invoke(lyrics);
         lyrics.setEnabled(true);
         check((Boolean) lyricsHidden.invoke(lyrics), "clearModes leaves lyricsHidden = true");

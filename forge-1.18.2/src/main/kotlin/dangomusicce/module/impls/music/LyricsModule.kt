@@ -9,10 +9,14 @@ import dangomusicce.events.HudRenderEvent
 import dangomusicce.events.WorldRenderEndEvent
 import dangomusicce.gfx.ViewAngles
 import dangomusicce.gfx.CjkStyle
+import dangomusicce.lyrics.GravityRainLayout
 import dangomusicce.lyrics.LyricLine
 import dangomusicce.lyrics.LyricSplit
 import dangomusicce.lyrics.Lyrics
 import dangomusicce.lyrics.LyricsProvider
+import dangomusicce.lyrics.RainPhase
+import dangomusicce.lyrics.RainToken
+import dangomusicce.lyrics.RecentRainSpot
 import dangomusicce.lyrics.SurfaceFrame
 import dangomusicce.lyrics.TextFlash
 import dangomusicce.lyrics.WallCellQuery
@@ -154,6 +158,7 @@ class LyricsModule : Module() {
         WALL("wall", "Wall lyrics", "Wall", "Wall settings"),
         WORLD("world", "3D world lyrics", "3D", "3D settings"),
         COCKPIT("cockpit", "Cockpit lyrics", "Cockpit", "Cockpit settings"),
+        GRAVITY_RAIN("gravity_rain", "Gravity rain", "Raindrops", "Gravity rain settings"),
     }
 
     /**
@@ -174,6 +179,7 @@ class LyricsModule : Module() {
 
     private var lastSyncedLegacyStyle = -1
     private var renderingWall = false
+    private var renderingRain = false
 
     private fun parseModes(raw: String): Set<LyricMode> {
         if (raw.isBlank() || raw == MODES_UNSET) return emptySet()
@@ -244,6 +250,7 @@ class LyricsModule : Module() {
     internal fun resetLyricModes() = setActiveModes(defaultModes())
 
     internal fun wallVisible(): Boolean = isModeEnabled(LyricMode.WALL)
+    internal fun rainVisible(): Boolean = isModeEnabled(LyricMode.GRAVITY_RAIN)
 
     @ModuleValue("Wall lyric size", "Auto distance scaling at 0, or fixed row height multiplier up to 256-block max")
     internal val wallScale = FloatValue(0f, 11f, 0f, 1)
@@ -269,8 +276,53 @@ class LyricsModule : Module() {
     @ModuleValue("Wall smooth font", "")
     internal val wallSmoothFont = BooleanValue(false)
 
-    internal fun activeSmoothFont(): Boolean = if (renderingWall) wallSmoothFont.get() else smoothFont.get()
-    internal fun activeLyricFont(): String = if (renderingWall) wallFont.value else lyricFont.value
+    @ModuleValue("Rain text size", "Auto at left (farther is larger), fixed size to the right")
+    internal val rainScale = FloatValue(0f, 2.5f, 0f, 1)
+
+    @ModuleValue("Simultaneous rain lines", "How many lyric lines hang together before falling")
+    internal val rainLines = IntValue(1, 8, 1)
+
+    @ModuleValue("Rain distance", "Front-to-back spawn distance; leftmost is random")
+    internal val rainDistance = FloatValue(7.5f, 32f, 16f, 1)
+
+    @ModuleValue("Drop height", "Starting height above view; leftmost is random")
+    internal val rainDropHeight = FloatValue(7f, 32f, 16f, 0)
+
+    @ModuleValue("Rain spread", "Horizontal angle spread; leftmost is random")
+    internal val rainSpread = FloatValue(-1f, 50f, 24f, 0)
+
+    @ModuleValue("Rain look", "Clean solid drops or holographic neon glow")
+    internal val rainLook = IntValue(0, 1, 1)
+
+    @ModuleValue("Split long columns", "Wrap long lines into 2-3 right-to-left columns")
+    internal val rainSplitColumns = BooleanValue(false)
+
+    @ModuleValue("English drops", "Group English words or drop letter by letter")
+    internal val rainLatinMode = IntValue(0, 1, 0)
+
+    @ModuleValue("Ground ripples", "Show matching-color ripples on block impact")
+    internal val rainRipple = BooleanValue(true)
+
+    @ModuleValue("Ripple size", "Random by column length at left, fixed multiplier to the right")
+    internal val rainRippleScale = FloatValue(0.45f, 2.0f, 0.45f, 2)
+
+    @ModuleValue("Rain lyric font", "Independent font for gravity rain lyrics")
+    internal val rainFont = TextValue("")
+
+    @ModuleValue("Rain smooth font", "")
+    internal val rainSmoothFont = BooleanValue(false)
+
+    internal fun activeSmoothFont(): Boolean = when {
+        renderingWall -> wallSmoothFont.get()
+        renderingRain -> rainSmoothFont.get()
+        else -> smoothFont.get()
+    }
+
+    internal fun activeLyricFont(): String = when {
+        renderingWall -> wallFont.value
+        renderingRain -> rainFont.value
+        else -> lyricFont.value
+    }
     private fun activeWordPop(): Boolean = if (renderingWall) wallWordPop.get() else wordPop.get()
 
     /**
@@ -652,6 +704,101 @@ class LyricsModule : Module() {
     private var wallFallbackFloating: Floating? = null
     private val wallFallbackFading = mutableListOf<Floating>()
     private var wallFallbackLineKey: WallLineKey? = null
+
+    private class RainDrop(
+        val token: RainToken,
+        val colX: Double,
+        val colZ: Double,
+        val spawnY: Double,
+        val slowEntryY: Double,
+        val groundY: Double,
+        val hasGround: Boolean,
+        val slowSpeed: Double,
+        val startNanos: Long,
+        var releaseNanos: Long? = null,
+        var impacted: Boolean = false,
+        val colorFrac: Float,
+        val worldGlyphScale: Float,
+        val baseRowBlocks: Double,
+        val alphaMul: Float,
+        val isTranslation: Boolean,
+        var lastRgb: Int,
+        val tokenOrdinal: Int,
+        val columnTokenCount: Int,
+        val indexInColumn: Int,
+        val plungeDurationSec: Float = GravityRainLayout.DEFAULT_PLUNGE_DURATION_SEC,
+    )
+
+    private class RainColumnGroup(
+        val lineIndex: Int,
+        val slotIndex: Int,
+        val anchorX: Double,
+        val anchorZ: Double,
+        val drops: MutableList<RainDrop>,
+        var released: Boolean = false,
+        var displayAlpha: Float = 1f,
+        var targetAlpha: Float = 1f,
+    )
+
+    private class RainRipple(
+        val x: Double,
+        val y: Double,
+        val z: Double,
+        val rgb: Int,
+        val bornNanos: Long,
+        val maxRadius: Float,
+        val durationNanos: Long,
+    )
+
+    private val rainGroups = ArrayList<RainColumnGroup>()
+    private val rainRipples = ArrayList<RainRipple>()
+    private val rainRecentSpots = ArrayDeque<RecentRainSpot>()
+    private var rainWorldToken: Any? = null
+    private var rainSongKey: String? = null
+    private var rainSeekGen = MusicPlayer.seekGeneration
+    private var rainLastLineIndex = -1
+    private var rainLastSongPos: Long? = null
+    private var rainNextSlot = 0
+    private var rainLastLaunchNanos = 0L
+    private var rainLastFrameNanos = 0L
+
+    private class ConfigResetTracker {
+        private var discreteSig: List<Any?>? = null
+        private var sliderSig: List<Any?>? = null
+        private var pendingSlider = false
+        private var lastChangeNanos = 0L
+        private var lastResetNanos = 0L
+
+        fun consumeReset(discrete: List<Any?>, sliders: List<Any?>, now: Long): Boolean {
+            val discreteChanged = discreteSig != null && discreteSig != discrete
+            discreteSig = discrete
+            val sliderChanged = sliderSig != null && sliderSig != sliders
+            sliderSig = sliders
+            if (discreteChanged) {
+                pendingSlider = false
+                lastResetNanos = now
+                return true
+            }
+            if (sliderChanged) {
+                lastChangeNanos = now
+                if (now - lastResetNanos >= 120_000_000L) {
+                    pendingSlider = false
+                    lastResetNanos = now
+                    return true
+                }
+                pendingSlider = true
+            } else if (pendingSlider && now - lastChangeNanos >= 120_000_000L) {
+                pendingSlider = false
+                lastResetNanos = now
+                return true
+            }
+            return false
+        }
+    }
+
+    private val rainConfigTracker = ConfigResetTracker()
+    private val wallConfigTracker = ConfigResetTracker()
+    private val worldConfigTracker = ConfigResetTracker()
 
     private val random = Random()
 
@@ -1412,6 +1559,7 @@ class LyricsModule : Module() {
         syncSplit()
         if (indexedSplit != LyricSplit.enabled) {
             clearWallTrail()
+            clearRainState()
             indexedSplit = LyricSplit.enabled
             lastIndex = -1
             lastLyricIndex = -1
@@ -1421,18 +1569,31 @@ class LyricsModule : Module() {
         val paused = s != null && !s.playing
         val frameNanos = System.nanoTime()
         val worldActive = worldVisible()
+        val rainActive = rainVisible()
         if (wallVisible()) {
             renderingWall = true
             try {
                 val (wf, wk) = if (wallSmoothFont.get()) LyricFonts.load(wallFont.value) else (null to null)
                 DangoClient.gfx.text.font(CjkStyle.LYRIC, wf, wk)
                 val floor = e.playerEyeY?.minus(GROUND_MARGIN)?.takeIf { aboveGround.get() }
-                renderWallLyrics(lyrics, frameNanos, floor, suppressSkyFallback = worldActive)
+                renderWallLyrics(lyrics, frameNanos, floor, suppressSkyFallback = worldActive || rainActive)
             } finally {
                 renderingWall = false
             }
         } else {
             clearWallTrail()
+        }
+        if (rainActive) {
+            renderingRain = true
+            try {
+                val (rf, rk) = if (rainSmoothFont.get()) LyricFonts.load(rainFont.value) else (null to null)
+                DangoClient.gfx.text.font(CjkStyle.LYRIC, rf, rk)
+                renderGravityRainLyrics(lyrics, frameNanos, paused)
+            } finally {
+                renderingRain = false
+            }
+        } else {
+            clearRainState()
         }
         if (!worldActive) {
             sharedPose = null
@@ -1450,6 +1611,27 @@ class LyricsModule : Module() {
         // 歌词字体：每帧对一下版本标记，字体文件被替换了就重新加载（热重载）
         val (lf, lk) = if (smoothFont.get()) LyricFonts.load(lyricFont.value) else (null to null)
         DangoClient.gfx.text.font(CjkStyle.LYRIC, lf, lk)
+        if (worldConfigTracker.consumeReset(
+                listOf(
+                    worldLyricLines.value, worldLyricLayout.value, stanzaHideSung.get(), lyricFont.value,
+                    smoothFont.get(), wordPop.get(), textFlash.get(), stayOnScreen.get(), facePlayer.get(),
+                    keepAway.get(), aboveGround.get(), avoidBlocks.get(), translation.get(),
+                    romanization.get(), ktvMode.get(), ktvInstrumental.get(), lyricColors.value,
+                ),
+                listOf(scale.value, multiLineScale.value, distance.value, spread.value, stanzaTilt.value, flashSize.value),
+                frameNanos,
+            )
+        ) {
+            active = null
+            upcoming.clear()
+            fading.clear()
+            clearStanzaBlocks()
+            flash.reset()
+            lastIndex = -1
+            lastLyricIndex = -1
+            lastLyricPos = -1L
+            wasPaused = false
+        }
         var previewing = false
         val useStanza = stanzaMode()
         if (!useStanza && (activeBlock != null || upcomingBlock != null || fadingBlocks.isNotEmpty())) {
@@ -1693,6 +1875,580 @@ class LyricsModule : Module() {
         lastCamX = Double.NaN
     }
 
+    private fun clearRainState() {
+        rainGroups.clear()
+        rainRipples.clear()
+        rainRecentSpots.clear()
+        rainLastLineIndex = -1
+        rainLastSongPos = null
+        rainSongKey = null
+        rainWorldToken = null
+        rainNextSlot = 0
+        rainLastLaunchNanos = 0L
+        rainLastFrameNanos = 0L
+    }
+
+    private fun releaseRainGroup(group: RainColumnGroup, releaseStartNanos: Long) {
+        if (group.released) return
+        group.released = true
+        for (drop in group.drops) {
+            if (drop.releaseNanos == null && !drop.impacted) {
+                val bottomOrder = (drop.columnTokenCount - 1 - drop.indexInColumn).coerceAtLeast(0)
+                drop.releaseNanos = releaseStartNanos + bottomOrder * 36_000_000L
+            }
+        }
+    }
+
+    private fun releaseActiveRainGroups(now: Long, keepIndices: Set<Int> = emptySet()) {
+        rainGroups.removeAll { g ->
+            !g.released && g.lineIndex !in keepIndices && g.drops.all { now < it.startNanos }
+        }
+        var extraDelay = 0L
+        for (group in rainGroups) {
+            if (group.released || group.lineIndex in keepIndices) continue
+            releaseRainGroup(group, now + extraDelay)
+            extraDelay += 90_000_000L
+        }
+    }
+
+    private fun spawnRainGroup(
+        lyric: LyricLine,
+        lineIndex: Int,
+        slotIndex: Int,
+        slotCount: Int,
+        expectedDurMs: Long,
+        launchNanos: Long,
+        eye: WallVec3,
+        view: ViewAngles,
+        query: WallCellQuery,
+    ): RainColumnGroup? {
+        val splitLetters = rainLatinMode.value == 1
+        val mainTokens = GravityRainLayout.tokenize(lyric.text, splitLatinLetters = splitLetters)
+        if (mainTokens.isEmpty()) return null
+        val mainCols = GravityRainLayout.splitColumns(mainTokens, splitLongLines = rainSplitColumns.get(), maxPerColumn = 8)
+        val mainCharSpan = mainTokens.maxOf { it.charIndex + it.charLength }.coerceAtLeast(1).toFloat()
+
+        val romaTokens = lyric.romanization
+            ?.takeIf { romanization.get() && it.isNotBlank() }
+            ?.let { GravityRainLayout.tokenize(it, splitLatinLetters = false) }
+            .orEmpty()
+        val romaCols = if (romaTokens.isNotEmpty()) {
+            GravityRainLayout.splitColumns(romaTokens, splitLongLines = rainSplitColumns.get(), maxPerColumn = 10).take(1)
+        } else emptyList()
+        val romaCharSpan = romaTokens.maxOfOrNull { it.charIndex + it.charLength }?.coerceAtLeast(1)?.toFloat() ?: 1f
+
+        val translationTokens = lyric.translation
+            ?.takeIf { translation.get() && it.isNotBlank() }
+            ?.let { GravityRainLayout.tokenize(it, splitLatinLetters = splitLetters) }
+            .orEmpty()
+        val trCols = if (translationTokens.isNotEmpty()) {
+            GravityRainLayout.splitColumns(translationTokens, splitLongLines = rainSplitColumns.get(), maxPerColumn = 10).take(1)
+        } else emptyList()
+        val trCharSpan = translationTokens.maxOfOrNull { it.charIndex + it.charLength }?.coerceAtLeast(1)?.toFloat() ?: 1f
+
+        val randomDist = rainDistance.value < 8.0f
+        val randomHeight = rainDropHeight.value < 7.5f
+        val randomSpread = rainSpread.value < 0f
+        val spreadDeg = if (randomSpread) -1.0 else rainSpread.value.toDouble()
+        val fixedDepth = if (randomDist) null else rainDistance.value.toDouble().coerceIn(8.0, 32.0)
+        val picked = GravityRainLayout.chooseSpreadSpot(
+            spreadDeg = spreadDeg,
+            fixedDepth = fixedDepth,
+            slotIndex = slotIndex,
+            slotCount = slotCount,
+            activeAnchors = rainGroups.map { it.anchorX to it.anchorZ },
+            recentSpots = rainRecentSpots.toList(),
+            eyeX = eye.x,
+            eyeZ = eye.z,
+            viewYawDeg = view.yaw.toDouble(),
+            random = random,
+        )
+
+        val platform = DangoClient.platform
+        val chosenYaw = view.yaw + picked.offsetDeg
+        val candRad = Math.toRadians(chosenYaw)
+        val fx = -sin(candRad)
+        val fz = cos(candRad)
+        val tx = eye.x + fx * picked.depth
+        val tz = eye.z + fz * picked.depth
+        val clearFrac = platform.clearFraction(eye.x, eye.y, eye.z, tx, eye.y, tz)
+        val dist = if (clearFrac < 0.96) max(2.8, picked.depth * clearFrac - 0.55) else picked.depth
+        val chosenX = eye.x + fx * dist
+        val chosenZ = eye.z + fz * dist
+
+        val chosenRad = Math.toRadians(chosenYaw)
+        val rightX = -cos(chosenRad)
+        val rightZ = -sin(chosenRad)
+        val actualDist = hypot(chosenX - eye.x, chosenZ - eye.z).coerceAtLeast(2.8)
+        rainRecentSpots.addLast(RecentRainSpot(chosenX, chosenZ, picked.offsetDeg, actualDist))
+        val recentSpotLimit = max(6, rainLines.value + 2)
+        while (rainRecentSpots.size > recentSpotLimit) rainRecentSpots.removeFirst()
+
+        val aimY = eye.y - sin(Math.toRadians(view.pitch.coerceIn(-25f, 25f).toDouble())) * actualDist
+        val dropHeight = if (randomHeight) GravityRainLayout.sampleRandomDropHeight(random)
+        else rainDropHeight.value.toDouble().coerceIn(8.0, 32.0)
+        val hoverJitter = (if (randomHeight) (random.nextDouble() - 0.35) * 2.2 else 0.0) +
+            (if (randomSpread) (random.nextDouble() - 0.4) * 1.4 else 0.0)
+        val spawnDist3d = sqrt(
+            (chosenX - eye.x) * (chosenX - eye.x) +
+                (aimY + 0.35 + hoverJitter - eye.y) * (aimY + 0.35 + hoverJitter - eye.y) +
+                (chosenZ - eye.z) * (chosenZ - eye.z),
+        ).coerceAtLeast(4.0)
+        val baseGlyphScale = GravityRainLayout.worldGlyphScale(rainScale.value, spawnDist3d)
+        val baseRowBlocks = LYRIC_ROW_HEIGHT * baseGlyphScale.toDouble()
+        val plungeSec = (0.30f + ((dropHeight - 12.0).coerceAtLeast(0.0) * 0.008).toFloat()).coerceIn(0.30f, 0.46f)
+
+        data class PreparedCol(
+            val tokens: List<RainToken>,
+            val isTranslation: Boolean,
+            val scaleMul: Float,
+            val alphaMul: Float,
+            val charSpan: Float,
+            val widthBlocks: Double,
+        )
+
+        val prepared = ArrayList<PreparedCol>(mainCols.size + romaCols.size + trCols.size)
+        for (c in mainCols) {
+            val maxW = c.tokens.maxOfOrNull { strW(it.text) } ?: 8f
+            prepared += PreparedCol(c.tokens, false, 1f, 1f, mainCharSpan, maxW * baseGlyphScale.toDouble())
+        }
+        for (rc in romaCols) {
+            val maxW = rc.tokens.maxOfOrNull { strW(it.text) } ?: 6f
+            prepared += PreparedCol(rc.tokens, true, TRANSLATION_SCALE, 0.86f, romaCharSpan,
+                maxW * baseGlyphScale.toDouble() * TRANSLATION_SCALE)
+        }
+        for (tc in trCols) {
+            val maxW = tc.tokens.maxOfOrNull { strW(it.text) } ?: 6f
+            prepared += PreparedCol(tc.tokens, true, TRANSLATION_SCALE, 0.82f, trCharSpan,
+                maxW * baseGlyphScale.toDouble() * TRANSLATION_SCALE)
+        }
+        val widestCol = prepared.maxOfOrNull { it.widthBlocks } ?: 0.8
+        val colStep = max(0.95, widestCol + 0.42)
+        val totalTokens = prepared.sumOf { it.tokens.size }.coerceAtLeast(1)
+        val staggerMs = min(50L, max(18L, expectedDurMs / (4L * totalTokens)))
+        val expectedHoldSec = (expectedDurMs / 1000.0).coerceIn(0.8, 14.0)
+
+        val drops = ArrayList<RainDrop>(totalTokens)
+        var seq = 0
+        for ((colIdx, col) in prepared.withIndex()) {
+            // Right-to-left column placement: column 0 on screen-right, subsequent columns to its left.
+            val lateral = GravityRainLayout.columnLateralOffset(colIdx, prepared.size, colStep)
+            val colX = chosenX + rightX * lateral
+            val colZ = chosenZ + rightZ * lateral
+            val colBounds = GravityRainLayout.probeColumnBounds(colX, colZ, eye.y, dropHeight, query)
+            val n = col.tokens.size
+            val unitOffsets = GravityRainLayout.columnUnitOffsets(col.tokens, splitLetters && !col.isTranslation)
+            val totalUnits = unitOffsets.lastOrNull() ?: 0.0
+            val spanDiv = max(1.0, totalUnits + 1.0)
+            val minBottomY = colBounds.groundY + 0.65
+            val maxTopY = colBounds.ceilingY?.minus(0.45) ?: Double.POSITIVE_INFINITY
+            val colRowBlocks = baseRowBlocks * col.scaleMul
+            val maxSpan = if (maxTopY.isFinite()) (maxTopY - minBottomY).coerceAtLeast(colRowBlocks * spanDiv * 0.72) else Double.POSITIVE_INFINITY
+            val stepY = min(colRowBlocks * 1.18, maxSpan / spanDiv)
+            var entryTopY = aimY + 0.35 + hoverJitter + totalUnits * stepY * 0.5
+            if (entryTopY > maxTopY) entryTopY = maxTopY
+            val lowestY = entryTopY - totalUnits * stepY
+            if (lowestY < minBottomY) {
+                val shiftUp = minBottomY - lowestY
+                entryTopY = min(entryTopY + shiftUp, maxTopY)
+            }
+            val finalLowestY = entryTopY - totalUnits * stepY
+            val slowSpeed = GravityRainLayout.computeSlowSpeed(finalLowestY, colBounds.groundY, expectedHoldSec)
+            val maxSpawnRoof = colBounds.ceilingY?.minus(0.15) ?: Double.POSITIVE_INFINITY
+            val colGlyphScale = baseGlyphScale * col.scaleMul
+
+            for ((idxInCol, token) in col.tokens.withIndex()) {
+                val slowEntryY = entryTopY - unitOffsets[idxInCol] * stepY
+                val spawnY = min(slowEntryY + dropHeight, maxSpawnRoof).coerceAtLeast(slowEntryY + 1.2)
+                val colorFrac = ((token.charIndex + token.charLength * 0.5f) / col.charSpan).coerceIn(0f, 1f)
+                val initRgb = if (col.isTranslation) translationRgb else charRgb(colorFrac * 100f, 100f, textRgb)
+                val dropStaggerIdx = if (col.isTranslation) idxInCol else seq
+                val rippleSeed = if (col.isTranslation) seq + colIdx * 31 + idxInCol else seq
+                drops += RainDrop(
+                    token = token,
+                    colX = colX,
+                    colZ = colZ,
+                    spawnY = spawnY,
+                    slowEntryY = slowEntryY,
+                    groundY = colBounds.groundY,
+                    hasGround = colBounds.hasGround,
+                    slowSpeed = slowSpeed,
+                    startNanos = launchNanos + dropStaggerIdx * staggerMs * 1_000_000L,
+                    colorFrac = colorFrac,
+                    worldGlyphScale = colGlyphScale,
+                    baseRowBlocks = colRowBlocks,
+                    alphaMul = col.alphaMul,
+                    isTranslation = col.isTranslation,
+                    lastRgb = initRgb,
+                    tokenOrdinal = rippleSeed,
+                    columnTokenCount = n,
+                    indexInColumn = idxInCol,
+                    plungeDurationSec = plungeSec,
+                )
+                if (!col.isTranslation) seq++
+            }
+        }
+        return RainColumnGroup(lineIndex, slotIndex, chosenX, chosenZ, drops)
+    }
+
+    private fun renderGravityRainLyrics(lyrics: Lyrics?, now: Long, paused: Boolean) {
+        val platform = DangoClient.platform
+        val playback = PlaybackView.snapshot()
+        val token = platform.wallWorldToken
+        val seekGen = MusicPlayer.seekGeneration
+        val pos = songPos.toLong()
+        val prevPos = rainLastSongPos
+        val remoteJump = playback.remote && prevPos != null &&
+            (pos < prevPos - SEEK_BACK_MS || pos > prevPos + SEEK_AHEAD_MS)
+        val configReset = rainConfigTracker.consumeReset(
+            listOf(
+                rainLines.value, rainLook.value, rainSplitColumns.get(), rainLatinMode.value,
+                rainRipple.get(), rainFont.value, rainSmoothFont.get(), translation.get(),
+                romanization.get(), lyricColors.value,
+            ),
+            listOf(rainScale.value, rainDistance.value, rainDropHeight.value, rainSpread.value, rainRippleScale.value),
+            now,
+        )
+        if (token == null || token !== rainWorldToken || current?.key != playback.track?.key ||
+            current?.key != rainSongKey || seekGen != rainSeekGen || remoteJump || configReset || lyrics == null
+        ) {
+            clearRainState()
+        }
+        rainWorldToken = token
+        rainSongKey = current?.key
+        rainSeekGen = seekGen
+        if (token == null || current == null || current?.key != playback.track?.key || lyrics == null) return
+        rainLastSongPos = pos
+        if (!allowsWorldLyrics(platform.hudHidden)) return
+
+        val dt = if (rainLastFrameNanos == 0L) 0.016f else ((now - rainLastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+        rainLastFrameNanos = now
+
+        val player = platform.player ?: return
+        val gfx = DangoClient.gfx
+        val world = gfx.world
+        val view = world.cameraAngles().takeIf { it.yaw.isFinite() && it.pitch.isFinite() }
+            ?: ViewAngles(player.yaw, player.pitch)
+        val eye = if (world.cameraX.isFinite() && world.cameraY.isFinite() && world.cameraZ.isFinite()) {
+            WallVec3(world.cameraX, world.cameraY, world.cameraZ)
+        } else {
+            WallVec3(player.eyeX, player.eyeY, player.eyeZ)
+        }
+
+        if (paused) {
+            releaseActiveRainGroups(now)
+        } else if (playback.playing) {
+            val detector = timingDetectorFor(lyrics.lines, playback.durationMs)
+            when (val songState = detector.resolve(pos)) {
+                is WallSongState.Line -> {
+                    val activeIdx = songState.index
+                    val maxRainLines = rainLines.value.coerceIn(1, 8)
+                    val lookaheadMs = max(14_000L, maxRainLines * 4_500L)
+                    val window = GravityRainLayout.upcomingLineIndices(lyrics.lines, detector, activeIdx, maxRainLines, lookaheadMs)
+                    val windowSet = window.toHashSet()
+                    releaseActiveRainGroups(now, keepIndices = windowSet)
+
+                    val launchGapNs = if (maxRainLines >= 5) 450_000_000L else 650_000_000L
+                    val query = WallCellQuery(platform::wallCell)
+                    for ((rank, lineIdx) in window.withIndex()) {
+                        val existing = rainGroups.firstOrNull { !it.released && it.lineIndex == lineIdx }
+                        val rankAlpha = when (rank) {
+                            0 -> 1f
+                            1 -> 0.84f
+                            2 -> 0.72f
+                            3 -> 0.62f
+                            4 -> 0.54f
+                            5 -> 0.47f
+                            6 -> 0.41f
+                            else -> 0.36f
+                        }
+                        if (existing != null) {
+                            existing.targetAlpha = rankAlpha
+                        } else {
+                            val lyric = lyrics.lines.getOrNull(lineIdx) ?: continue
+                            if (lyric.text.isBlank()) continue
+                            val usedSlots = rainGroups.filter { !it.released }.mapTo(HashSet()) { it.slotIndex }
+                            val chosenSlot = (0 until maxRainLines)
+                                .firstOrNull { ((rainNextSlot + it) % maxRainLines) !in usedSlots }
+                                ?.let { (rainNextSlot + it) % maxRainLines }
+                                ?: (rainNextSlot % maxRainLines)
+                            rainNextSlot = (chosenSlot + 1) % maxRainLines
+
+                            val lineDur = detector.popRevealDurationMs(lineIdx)
+                            val launchDelayNs = if (rainGroups.any { !it.released }) {
+                                maxOf(now, rainLastLaunchNanos + launchGapNs)
+                            } else {
+                                now
+                            }
+                            val endMs = lyrics.lines.getOrNull(lineIdx + 1)?.timeMs ?: (lyric.timeMs + lineDur)
+                            val holdMs = maxOf(lineDur, endMs - pos).coerceAtLeast(800L)
+                            val spawned = spawnRainGroup(
+                                lyric = lyric,
+                                lineIndex = lineIdx,
+                                slotIndex = chosenSlot,
+                                slotCount = maxRainLines,
+                                expectedDurMs = holdMs,
+                                launchNanos = launchDelayNs,
+                                eye = eye,
+                                view = view,
+                                query = query,
+                            )
+                            if (spawned != null) {
+                                spawned.targetAlpha = rankAlpha
+                                spawned.displayAlpha = rankAlpha
+                                rainGroups += spawned
+                                rainLastLaunchNanos = launchDelayNs
+                            }
+                        }
+                    }
+                    rainLastLineIndex = activeIdx
+                }
+                else -> {
+                    releaseActiveRainGroups(now)
+                    rainLastLineIndex = -1
+                }
+            }
+        }
+
+        val alphaRate = 1f - exp(-dt / 0.22f)
+        for (group in rainGroups) {
+            group.displayAlpha += (group.targetAlpha - group.displayAlpha) * alphaRate
+            for (drop in group.drops) {
+                drop.lastRgb = if (drop.isTranslation) translationRgb else charRgb(drop.colorFrac * 100f, 100f, textRgb)
+                if (drop.impacted) continue
+                val ageSec = (now - drop.startNanos) / 1_000_000_000f
+                val releaseAgeSec = drop.releaseNanos?.let { (it - drop.startNanos) / 1_000_000_000f }
+                val sample = GravityRainLayout.sampleDrop(
+                    ageSec = ageSec,
+                    releaseAgeSec = releaseAgeSec,
+                    spawnY = drop.spawnY,
+                    slowEntryY = drop.slowEntryY,
+                    groundY = drop.groundY,
+                    slowSpeed = drop.slowSpeed,
+                    plungeDurationSec = drop.plungeDurationSec,
+                    hasGround = drop.hasGround,
+                )
+                if (sample.impacted) {
+                    drop.impacted = true
+                    if (rainRipple.get() && drop.hasGround) {
+                        val angle = drop.tokenOrdinal * 2.3999632
+                        val jitter = 0.08 + (drop.tokenOrdinal % 3) * 0.055
+                        val rx = drop.colX + cos(angle) * jitter
+                        val rz = drop.colZ + sin(angle) * jitter
+                        val rippleMul = if (rainRippleScale.value < 0.495f) {
+                            GravityRainLayout.autoRippleScale(drop.columnTokenCount, random)
+                        } else {
+                            rainRippleScale.value
+                        }
+                        val altBoost = 1f + (((eye.y - drop.groundY) - 20.0).coerceIn(0.0, 60.0) * 0.015).toFloat()
+                        val sizeFactor = (drop.baseRowBlocks / 0.50).coerceIn(0.6, 3.2).toFloat() * rippleMul * altBoost
+                        val rippleDurNs = if (eye.y - drop.groundY > 24.0) 960_000_000L else 780_000_000L
+                        if (rainRipples.size >= 120) rainRipples.removeAt(0)
+                        rainRipples += RainRipple(
+                            x = rx,
+                            y = drop.groundY + 0.03,
+                            z = rz,
+                            rgb = drop.lastRgb,
+                            bornNanos = now,
+                            maxRadius = (0.76f * sizeFactor).coerceAtLeast(0.25f),
+                            durationNanos = rippleDurNs,
+                        )
+                    }
+                }
+            }
+        }
+
+        rainGroups.removeAll { g ->
+            g.drops.all { d ->
+                val maxFallNs = if (d.hasGround) 8_000_000_000L else 1_750_000_000L
+                d.impacted || (d.releaseNanos != null && now - d.releaseNanos!! >= maxFallNs)
+            }
+        }
+        rainRipples.removeAll { now - it.bornNanos >= it.durationNanos }
+        if (rainGroups.isEmpty() && rainRipples.isEmpty()) return
+
+        val smooth = activeSmoothFont()
+        val hologram = rainLook.value == 1
+        val pen = gfx.text
+        val camX = world.cameraX.takeIf { it.isFinite() } ?: eye.x
+        val camY = world.cameraY.takeIf { it.isFinite() } ?: eye.y
+        val camZ = world.cameraZ.takeIf { it.isFinite() } ?: eye.z
+        val shimmer = if (hologram) (0.95f + 0.05f * sin(now / 120_000_000.0).toFloat()).coerceIn(0f, 1f) else 1f
+        val totalActiveDrops = rainGroups.sumOf { it.drops.size }
+
+        fun drawRainScene(forGlow: Boolean) {
+            if (smooth && rainGroups.isNotEmpty()) pen.beginSmooth()
+            try {
+                for (group in rainGroups) {
+                    val groupAlpha = group.displayAlpha
+                    for (drop in group.drops) {
+                        if (drop.impacted) continue
+                        val ageSec = (now - drop.startNanos) / 1_000_000_000f
+                        if (ageSec < 0f) continue
+                        val releaseAgeSec = drop.releaseNanos?.let { (it - drop.startNanos) / 1_000_000_000f }
+                        val sample = GravityRainLayout.sampleDrop(
+                            ageSec = ageSec,
+                            releaseAgeSec = releaseAgeSec,
+                            spawnY = drop.spawnY,
+                            slowEntryY = drop.slowEntryY,
+                            groundY = drop.groundY,
+                            slowSpeed = drop.slowSpeed,
+                            plungeDurationSec = drop.plungeDurationSec,
+                            hasGround = drop.hasGround,
+                        )
+                        val glyphAlpha = sample.alpha * drop.alphaMul * groupAlpha
+                        if (sample.impacted || glyphAlpha <= 0.015f) continue
+                        val rx = drop.colX - camX
+                        val ry = sample.y - camY
+                        val rz = drop.colZ - camZ
+                        val yawDeg = Math.toDegrees(atan2(-rx, rz)).toFloat()
+                        val textWidth = strW(drop.token.text)
+                        val dropDistSq = rx * rx + ry * ry + rz * rz
+                        val slices = if (totalActiveDrops > 70 || dropDistSq > 484.0) 4 else 6
+                        val extrudeDepth = 1.65f
+                        world.push(rx, ry, rz, yawDeg, 0f, drop.worldGlyphScale)
+                        try {
+                            pen.push()
+                            try {
+                                if (sample.scaleX != 1f || sample.scaleY != 1f) {
+                                    pen.scale(sample.scaleX, sample.scaleY)
+                                }
+                                if (forGlow) {
+                                    val haloAlpha = glyphAlpha * (if (hologram) 0.95f else 0.85f)
+                                    drawGlyph(
+                                        drop.token.text,
+                                        -textWidth / 2f,
+                                        -WALL_GLYPH_CENTER_Y,
+                                        drop.lastRgb,
+                                        haloAlpha,
+                                        smooth,
+                                        shadow = false,
+                                        precisePixels = true,
+                                    )
+                                } else {
+                                    if (glyphAlpha > 0.12f) {
+                                        for (k in slices downTo 1) {
+                                            val t = k.toFloat() / slices.toFloat()
+                                            val zOff = t * extrudeDepth
+                                            val dx = t * 0.24f
+                                            val dy = t * 0.28f
+                                            val shadeRgb = if (hologram) {
+                                                scaleRgb(mixRgb(drop.lastRgb, 0x35C8FF, 0.38f), 0.42f + (1f - t) * 0.36f)
+                                            } else {
+                                                scaleRgb(drop.lastRgb, 0.36f + (1f - t) * 0.38f)
+                                            }
+                                            val sliceAlpha = if (hologram) {
+                                                (glyphAlpha * glyphAlpha * 0.62f).coerceIn(0f, 0.68f)
+                                            } else {
+                                                (glyphAlpha * glyphAlpha * 0.90f).coerceIn(0f, 0.92f)
+                                            }
+                                            pen.push()
+                                            try {
+                                                pen.translate(dx, dy)
+                                                pen.translateZ(zOff)
+                                                drawGlyph(
+                                                    drop.token.text,
+                                                    -textWidth / 2f,
+                                                    -WALL_GLYPH_CENTER_Y,
+                                                    shadeRgb,
+                                                    sliceAlpha,
+                                                    smooth,
+                                                    shadow = false,
+                                                    precisePixels = true,
+                                                )
+                                            } finally {
+                                                pen.pop()
+                                            }
+                                        }
+                                    }
+                                    val frontRgb = if (hologram) mixRgb(drop.lastRgb, 0xD4F8FF, 0.12f) else drop.lastRgb
+                                    val frontAlpha = if (hologram) glyphAlpha * shimmer else glyphAlpha
+                                    drawGlyph(
+                                        drop.token.text,
+                                        -textWidth / 2f,
+                                        -WALL_GLYPH_CENTER_Y,
+                                        frontRgb,
+                                        frontAlpha,
+                                        smooth,
+                                        shadow = false,
+                                        precisePixels = true,
+                                    )
+                                }
+                            } finally {
+                                pen.pop()
+                            }
+                        } finally {
+                            world.pop()
+                        }
+                    }
+                }
+            } finally {
+                if (smooth && rainGroups.isNotEmpty()) pen.endSmooth()
+            }
+
+            if (rainRipples.isNotEmpty()) {
+                for (ripple in rainRipples) {
+                    val t = ((now - ripple.bornNanos) / ripple.durationNanos.toFloat()).coerceIn(0f, 1f)
+                    if (t >= 1f) continue
+                    val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                    val rr = ((ripple.rgb shr 16) and 0xFF) / 255f
+                    val rg = ((ripple.rgb shr 8) and 0xFF) / 255f
+                    val rb = (ripple.rgb and 0xFF) / 255f
+                    val fade = (1f - t) * (1f - t) * (if (forGlow) (if (hologram) 0.90f else 0.72f) else 0.80f)
+                    val rdx = ripple.x - camX
+                    val rdy = ripple.y - camY
+                    val rdz = ripple.z - camZ
+
+                    val outer1 = (0.08f + ripple.maxRadius * eased).coerceAtLeast(0.08f)
+                    val thick1 = (0.14f - 0.07f * t).coerceAtLeast(0.04f)
+                    val inner1 = (outer1 - thick1).coerceAtLeast(0.01f)
+                    world.drawRing(rdx, rdy, rdz, inner1, outer1, rr, rg, rb, fade)
+
+                    if (t > 0.14f) {
+                        val t2 = ((t - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                        val e2 = 1f - (1f - t2) * (1f - t2) * (1f - t2)
+                        val outer2 = (0.05f + ripple.maxRadius * 0.64f * e2).coerceAtLeast(0.05f)
+                        val inner2 = (outer2 - 0.06f).coerceAtLeast(0.01f)
+                        world.drawRing(rdx, rdy, rdz, inner2, outer2, rr, rg, rb, fade * 0.58f)
+                    }
+                }
+            }
+        }
+
+        val deepGlow = gfx.glow
+        val holoGlow = if (hologram) {
+            max(glowStrength.value * nightGlow() * 1.05f, if (glowStrength.value > 0f) 0.19f else 0f)
+        } else {
+            glowStrength.value * nightGlow()
+        }
+        val glowSpread = if (hologram) (glowRadius.value * 0.96f).coerceIn(0f, 1f) else glowRadius.value
+        val allowGlow = if (hologram) glow.get() && holoGlow > 0.01f else false
+        gfx.guarded {
+            if (allowGlow && deepGlow.available) {
+                try {
+                    val depthGlow = deepGlow.beginDepthTested()
+                    if (depthGlow || deepGlow.begin()) {
+                        if (depthGlow) world.beginDepthTested() else world.begin()
+                        glowPass = true
+                        try {
+                            drawRainScene(forGlow = true)
+                        } finally {
+                            glowPass = false
+                        }
+                        deepGlow.end(1f, 1f, 1f, holoGlow * 4f, glowSpread)
+                    }
+                } catch (t: Throwable) {
+                    glowPass = false
+                    deepGlow.disable(t)
+                } finally {
+                    world.resync()
+                }
+            }
+            if (!world.beginDepthTested()) world.begin()
+            drawRainScene(forGlow = false)
+        }
+    }
+
     private fun wallDetectorFor(lines: List<LyricLine>, durationMs: Long): WallInterludeDetector {
         val cached = wallInterludeDetector
         if (cached != null && cached.lines === lines && cached.durationMs == durationMs) return cached
@@ -1754,7 +2510,15 @@ class LyricsModule : Module() {
         val previousPos = lastWallSongPos
         val remoteJump = playback.remote && previousPos != null &&
             (pos < previousPos - SEEK_BACK_MS || pos > previousPos + SEEK_AHEAD_MS)
-        if (token !== lastWallWorldToken || seekGen != lastWallSeekGen || remoteJump) clearWallTrail()
+        val configReset = wallConfigTracker.consumeReset(
+            listOf(
+                wallLook.value, wallWordPop.get(), wallFallback.value, wallFont.value, wallSmoothFont.get(),
+                translation.get(), romanization.get(), ktvMode.get(), lyricColors.value,
+            ),
+            listOf(wallScale.value, wallLines.value, wallMaxDistance.value),
+            now,
+        )
+        if (token !== lastWallWorldToken || seekGen != lastWallSeekGen || remoteJump || configReset) clearWallTrail()
         lastWallWorldToken = token
         lastWallSeekGen = seekGen
         if (token == null || !playback.playing || current?.key != playback.track?.key || lyrics == null) {

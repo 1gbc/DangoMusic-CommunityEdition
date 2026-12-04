@@ -5,6 +5,8 @@ import dangomusicce.network.MusicGroups
 import dangomusicce.platform.KeyMap
 import dangomusicce.platform.Keys
 import dangomusicce.platform.MatrixCompat
+import dangomusicce.platform.Fixed
+import dangomusicce.platform.ModernText
 import org.joml.Matrix4f
 import org.joml.Vector4f
 import org.junit.jupiter.api.Assertions.*
@@ -63,6 +65,18 @@ class PortRegressionTest {
     fun `singular cameras fail without producing invalid geometry`() {
         val camera = WorldLyricCamera(Matrix4f().zero(), Matrix4f().perspective(1f, 1f, 0.1f, 100f))
         assertNull(camera.place(10f, 0.1f, 5f, -5f, 5f, Float.NaN, true))
+    }
+
+    @Test
+    fun `gravity rain retains upstream physics and extrudes text in local depth`() {
+        Class.forName("GravityRainCheck").getMethod("main", Array<String>::class.java)
+            .invoke(null, emptyArray<String>())
+        Fixed.reset()
+        ModernText.push()
+        ModernText.translateZ(0.25f)
+        assertEquals(0.25f, Fixed.pose.m32(), 0.00001f)
+        ModernText.pop()
+        assertEquals(0f, Fixed.pose.m32(), 0.00001f)
     }
 
     @Test

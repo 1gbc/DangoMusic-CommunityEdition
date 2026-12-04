@@ -6,6 +6,7 @@ import dangomusicce.platform.Gl
 import dangomusicce.platform.GlState
 import dangomusicce.platform.Imm
 import dangomusicce.platform.MatrixCompat
+import dangomusicce.platform.ModernWorld
 import dangomusicce.shader.impls.QuadShader
 import dangomusicce.shader.impls.ui.*
 import org.joml.Matrix4f
@@ -62,6 +63,20 @@ class RenderSmokeTest {
             glReadPixels(128, 64, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
             assertTrue((pixel.get(0).toInt() and 255) > 240, "Center pixel is blank")
             assertEquals(0, pixel.get(1).toInt() and 255)
+            glClear(GL_COLOR_BUFFER_BIT)
+            Gl.alphaBlend()
+            Fixed.reset(Matrix4f().rotateX((-Math.PI / 2).toFloat()))
+            ModernWorld.drawRing(0.0, 0.0, 0.0, 0.3f, 0.8f, 0f, 1f, 0f, 1f, 64)
+            Imm.flush()
+            fun greenAt(x: Int): Int {
+                glReadPixels(x, 64, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
+                return pixel.get(1).toInt() and 255
+            }
+            val peak = greenAt(198)
+            val feather = greenAt(218)
+            assertTrue(peak > 230, "Rain ripple has no opaque peak")
+            assertTrue(feather in 30..180 && feather < peak, "Rain ripple has no smooth feather")
+            assertEquals(0, greenAt(128), "Rain ripple center must stay open")
             saved.restore()
             assertEquals(GL_NO_ERROR, glGetError())
         } finally {

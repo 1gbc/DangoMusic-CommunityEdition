@@ -143,6 +143,7 @@ interface TextCanvas {
     fun push()
     fun pop()
     fun translate(x: Float, y: Float)
+    fun translateZ(z: Float) {}
     fun rotate(degrees: Float)
     fun scale(x: Float, y: Float)
 
@@ -205,6 +206,14 @@ interface WorldView {
 
     /** 发光层画完之后，把文字需要的渲染状态重新设好 */
     fun resync()
+
+    /** Draw a soft-feathered horizontal XZ ripple annulus around (rx, ry, rz). */
+    fun drawRing(
+        rx: Double, ry: Double, rz: Double,
+        innerRadius: Float, outerRadius: Float,
+        r: Float, g: Float, b: Float, a: Float,
+        segments: Int = 36,
+    ) {}
 }
 
 /** Deep Glow：把文字先画到离屏画布上，再模糊、合成出光晕 */

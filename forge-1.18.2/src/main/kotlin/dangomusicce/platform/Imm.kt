@@ -21,8 +21,10 @@ object Imm {
     private var vao = 0
     private var vbo = 0
     private var data = FloatArray(4 * 6 * 256)
+    private var colors = FloatArray(data.size)
     private var count = 0
     private val quad = FloatArray(16)
+    private val quadColors = FloatArray(16)
     private var corner = 0
     private var u = 0f
     private var v = 0f
@@ -45,6 +47,7 @@ object Imm {
     fun vertex(x: Float, y: Float) {
         val o = corner * 4
         quad[o] = x; quad[o + 1] = y; quad[o + 2] = u; quad[o + 3] = v
+        Fixed.color.copyInto(quadColors, o)
         corner++
         if (corner == 4) {
             corner = 0
@@ -62,12 +65,14 @@ object Imm {
         d[dst + 1] = quad[src + 1]
         d[dst + 2] = quad[src + 2]
         d[dst + 3] = quad[src + 3]
+        quadColors.copyInto(colors, dst, src, src + 4)
         count++
     }
 
     private fun ensure(vertices: Int) {
         if (vertices * 4 <= data.size) return
         data = data.copyOf(maxOf(data.size * 2, vertices * 4))
+        colors = colors.copyOf(data.size)
         upload = BufferUtils.createFloatBuffer(data.size)
     }
 
@@ -101,11 +106,6 @@ object Imm {
         if (batchCount > 0 && batchTextured != textured) flush()
         batchTextured = textured
         Fixed.matrix(mvp)
-        val c = Fixed.color
-        val r = c[0]
-        val g = c[1]
-        val b = c[2]
-        val a = c[3]
         if ((batchCount + count) * BATCH_STRIDE > batch.size) {
             batch = batch.copyOf(maxOf(batch.size * 2, (batchCount + count) * BATCH_STRIDE))
             batchUpload = BufferUtils.createFloatBuffer(batch.size)
@@ -122,10 +122,10 @@ object Imm {
             out[o + 3] = m.m03() * x + m.m13() * y + m.m33()
             out[o + 4] = data[i * 4 + 2]
             out[o + 5] = data[i * 4 + 3]
-            out[o + 6] = r
-            out[o + 7] = g
-            out[o + 8] = b
-            out[o + 9] = a
+            out[o + 6] = colors[i * 4]
+            out[o + 7] = colors[i * 4 + 1]
+            out[o + 8] = colors[i * 4 + 2]
+            out[o + 9] = colors[i * 4 + 3]
             o += BATCH_STRIDE
         }
         batchCount += count

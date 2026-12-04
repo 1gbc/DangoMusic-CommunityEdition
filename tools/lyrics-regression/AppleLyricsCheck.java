@@ -40,10 +40,14 @@ public class AppleLyricsCheck {
         check(lrc!=null&&lrc.indexAt(2000)==0&&lrc.indexAt(6000)==1,"Existing world lyric clock consumes Apple lines");
         Lyrics shifted=provider.shift(lrc,500);
         check(shifted.getLines().get(0).getTimeMs()==1500,"Local timing offset");
-        String xml="<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='4s'><span begin='1s' end='2s'>Hello </span><span begin='2s' end='4s'>world</span></p></div></body></tt>";
+        String xml="<tt xmlns='http://www.w3.org/ns/ttml' xmlns:ttm='http://www.w3.org/ns/ttml#metadata'><body><div><p begin='1s' end='4s'><span begin='1s' end='2s'>Hello </span><span begin='2s' end='4s'>world</span><span ttm:role='x-romanization'>he lo waru do</span><span ttm:role='x-translation'>你好世界</span></p></div></body></tt>";
         Lyrics ttml=provider.parse(xml,"ttml");
         check(ttml!=null&&ttml.getLines().get(0).getWords().size()==2,"TTML word timestamps");
         LyricLine line=ttml.getLines().get(0);
+        check("Hello world".equals(line.getText())
+                && "he lo waru do".equals(line.getRomanization())
+                && "你好世界".equals(line.getTranslation()),
+            "TTML must extract romanization and translation without leaking them into body text");
         check(line.sungCharacters(1000,4000)==0&&line.sungCharacters(3000,4000)>5,"Shared 3D/KTV word progress");
         check(provider.parse("<!DOCTYPE tt [<!ENTITY x SYSTEM 'file:///does-not-exist'>]><tt><p begin='1s'>&x;</p></tt>","ttml")==null,"Reject XML external entities");
         check(provider.parse("<tt><p begin='20f'>unsupported timing</p></tt>","ttml")==null,"Do not invent frame timestamps");

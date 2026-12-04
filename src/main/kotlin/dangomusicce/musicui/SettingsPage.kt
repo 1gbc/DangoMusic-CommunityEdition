@@ -48,6 +48,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     private enum class BilibiliAction { STATUS, ROOM, RETRY, MOCK }
     private enum class LyricPreset(val label: String) {
         WALL_PAINTED("Wall · Painted"),
+        GRAVITY_RAIN("Gravity rain"),
         MINIMAL("Minimal"),
         WORLD_GLOW("3D Glow"),
         COCKPIT_GLASS("Cockpit Glass"),
@@ -150,6 +151,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         LyricsModule.LyricMode.WALL -> SettingsIcons.wall
         LyricsModule.LyricMode.WORLD -> SettingsIcons.floating3d
         LyricsModule.LyricMode.COCKPIT -> SettingsIcons.cockpit
+        LyricsModule.LyricMode.GRAVITY_RAIN -> SettingsIcons.gravityRain
     }
 
     /** 用 ◀ ▶ 切换的选项：设置名 → 每个值的显示名（从最小值开始） */
@@ -162,8 +164,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         "requestHudBackground" to HudBackground.entries.map { it.label },
         "islandBackground" to HudBackground.entries.map { it.label },
         "neteaseInterfaceStyle" to listOf("NetEase classic style", "NetEase Apple style"),
-        "lyricStyle" to listOf("Wall lyrics", "3D world lyrics", "Cockpit lyrics", "Hidden"),
+        "lyricStyle" to listOf("Wall lyrics", "3D world lyrics", "Cockpit lyrics", "Gravity rain", "Hidden"),
         "wallLook" to listOf("Painted graffiti", "Holographic projection"),
+        "rainLook" to listOf("Clean", "Holographic glow"),
+        "rainLatinMode" to listOf("By word", "By letter"),
         "wallFallback" to listOf("Float automatically", "Hide until a wall is available"),
         "worldLyricLayout" to listOf("Scattered", "Stanza blocks"),
         "sidePosition" to listOf("Left middle", "Left bottom", "Right middle"),
@@ -453,7 +457,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 val (ann, v) = left.remove(k) ?: return@mapNotNull null
                 val ctl = when {
                     k == "language" -> Ctl.LANGUAGE
-                    k in setOf("lyricFont", "wallFont", "sideFont", "requestHudFont", "islandFont") || k.endsWith("MenuFont") -> Ctl.FONT
+                    k in setOf("lyricFont", "wallFont", "rainFont", "sideFont", "requestHudFont", "islandFont") || k.endsWith("MenuFont") -> Ctl.FONT
                     k == "lyricStyle" -> Ctl.LYRIC_STYLE_PICKER
                     k == "islandLayout" -> Ctl.ISLAND_LAYOUT_PICKER
                     k in choiceLabels -> Ctl.CHOICE
@@ -475,6 +479,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     val smooth = when (k) {
                         "lyricFont" -> all.getValue("smoothFont").second as BooleanValue
                         "wallFont" -> all.getValue("wallSmoothFont").second as BooleanValue
+                        "rainFont" -> all.getValue("rainSmoothFont").second as BooleanValue
                         "sideFont" -> all.getValue("sideSmoothFont").second as BooleanValue
                         else -> null
                     }
@@ -494,7 +499,9 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val lm = mm.get(LyricsModule::class.java)
         val world = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.WORLD }
         val wall = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.WALL }
+        val rain = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.GRAVITY_RAIN }
         val worldOrWall = { wall() || world() }
+        val worldWallOrRain = { wall() || world() || rain() }
         val side = { currentLyricConfigMode(lm) == LyricsModule.LyricMode.COCKPIT }
         val anyLyrics = { lm.activeModes().isNotEmpty() }
         val colors = lm.lyricColors
@@ -511,6 +518,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 "translationAnimation" to "translation", "translationWiggle" to "translation", "translationColor" to "translation",
                 "sideRefraction" to "sideGlass",
                 "sideInertiaStrength" to "sideInertia",
+                "rainRippleScale" to "rainRipple",
             ),
             fmts = mapOf(
                 "spread" to degrees,
@@ -520,6 +528,26 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     if (s <= 0.01f) I18n.text("Auto") else percent(v)
                 },
                 "wallMaxDistance" to { v: Any -> I18n.format("%s blocks", (v as IntValue).value) },
+                "rainScale" to { v: Any ->
+                    val s = (v as FloatValue).value
+                    if (s <= 0.01f) I18n.text("Auto") else percent(v)
+                },
+                "rainDistance" to { v: Any ->
+                    val d = (v as FloatValue).value
+                    if (d < 8.0f) I18n.text("Random") else I18n.format("%s blocks", "%.1f".format(d))
+                },
+                "rainDropHeight" to { v: Any ->
+                    val h = (v as FloatValue).value
+                    if (h < 7.5f) I18n.text("Random") else I18n.format("%s blocks", "%.0f".format(h))
+                },
+                "rainSpread" to { v: Any ->
+                    val a = (v as FloatValue).value
+                    if (a < 0f) I18n.text("Random") else "${a.roundToInt()}°"
+                },
+                "rainRippleScale" to { v: Any ->
+                    val s = (v as FloatValue).value
+                    if (s < 0.495f) I18n.text("Random") else "${(s * 100f).roundToInt()}%"
+                },
                 "danceSquash" to ::percent,
                 "danceStretch" to ::percent,
                 "danceOffset" to { v: Any -> "${(v as IntValue).value} ms" },
@@ -532,18 +560,21 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             shows = mapOf(
                 // 拆分歌词改的是歌词数据本身（歌词页也受影响），不随样式收起
                 "translation" to anyLyrics, "autoContrast" to anyLyrics, "worldWhileHudHidden" to anyLyrics,
-                "lyricFont" to world, "wallFont" to wall,
+                "lyricFont" to world, "wallFont" to wall, "rainFont" to rain,
                 "wallScale" to wall, "wallLines" to wall, "wallMaxDistance" to wall,
                 "wallFallback" to wall, "wallLook" to wall, "wallWordPop" to wall,
+                "rainScale" to rain, "rainLines" to rain, "rainDistance" to rain, "rainDropHeight" to rain,
+                "rainSpread" to rain, "rainLook" to rain, "rainSplitColumns" to rain, "rainLatinMode" to rain,
+                "rainRipple" to rain, "rainRippleScale" to rain,
                 "sidePosition" to side, "sideLines" to side, "sideTextSize" to side,
                 "sideFont" to side, "sideColors" to side, "sideGlow" to side, "sideGlass" to side,
-                "lyricColors" to worldOrWall, "distance" to world,
+                "lyricColors" to worldWallOrRain, "distance" to world,
                 "sideColor" to { side() && lm.sideColors.value == 1 },
                 // 音译 3D 和驾驶舱都有；翻译的动画只有 3D 歌词有
                 "romanization" to anyLyrics, "translationAnimation" to world, "translationWiggle" to world,
-                "textColor" to { worldOrWall() && colors.value == 0 },
-                "translationColor" to { worldOrWall() && colors.value == 0 },
-                "rainbowSpeed" to { worldOrWall() && colors.value == 3 },
+                "textColor" to { worldWallOrRain() && colors.value == 0 },
+                "translationColor" to { worldWallOrRain() && colors.value == 0 },
+                "rainbowSpeed" to { worldWallOrRain() && colors.value == 3 },
                 // 转圈速度跟着"转圈"走（deps），总开关关了也要收起
                 "danceSpinSpeed" to bool(lm, "dance")::get,
                 // 文闪自己排版，只用一句：开着文闪（非 KTV）时收起句数与多行排版
@@ -569,6 +600,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         )
         ly.left.remove("smoothFont")   // 合进了"歌词字体"那一行
         ly.left.remove("wallSmoothFont") // 合进了"墙面歌词字体"那一行
+        ly.left.remove("rainSmoothFont") // 合进了"重力雨字体"那一行
         ly.left.remove("sideSmoothFont") // 合进了"驾驶舱字体"那一行
         ly.left.remove("worldMode")    // 由“歌词样式”统一管（旧存档里关着的话，启动时换算成“不显示”）
         ly.left.remove("styleBeforeOff") // 快捷键内部记的值
@@ -584,8 +616,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
         val worldLayout = ly.take(listOf("scale", "distance", "worldLyricLines"))
         val multiLineLayout = ly.take(listOf("multiLineScale", "worldLyricLayout", "stanzaTilt", "stanzaHideSung"))
         val wallLayout = ly.take(listOf("wallScale", "wallLines", "wallMaxDistance", "wallFallback"))
+        val rainLayout = ly.take(listOf("rainScale", "rainLines", "rainDistance", "rainDropHeight", "rainSpread"))
         val cockpitLayout = ly.take(listOf("sidePosition", "sideLines", "sideTextSize"))
         val wallLook = ly.take(listOf("wallLook", "wallWordPop"))
+        val rainLook = ly.take(listOf("rainLook", "rainSplitColumns", "rainLatinMode", "rainRipple", "rainRippleScale", "rainFont"))
         val worldLook = ly.take(listOf("lyricFont", "wallFont", "lyricColors", "textColor", "translationColor", "rainbowSpeed"))
         val cockpitLook = ly.take(listOf("sideFont", "sideColors", "sideColor", "sideGlow", "sideGlass"))
         val display = ly.take(listOf("translation", "romanization", "autoContrast", "splitLines"))
@@ -595,10 +629,10 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             Group("lyric_style", "Lyric style", lm, listOf(rows(ly.take(listOf("lyricStyle")))), fullWidth = true),
             Group("lyric_mode_tabs", "Lyric mode tabs", lm, listOf(rows(listOf(modeTabsRow))), fullWidth = true,
                 bareCard = true),
-            Group("lyric_layout", "Layout", lm, listOf(rows(worldLayout + wallLayout), disclosure("Multi-line layout", multiLineLayout)), column = 0,
-                show = worldOrWall),
-            Group("lyric_appearance", "Appearance", lm, listOf(rows(wallLook + worldLook)), column = 1,
-                show = worldOrWall),
+            Group("lyric_layout", "Layout", lm, listOf(rows(worldLayout + wallLayout + rainLayout), disclosure("Multi-line layout", multiLineLayout)), column = 0,
+                show = worldWallOrRain),
+            Group("lyric_appearance", "Appearance", lm, listOf(rows(wallLook + rainLook + worldLook)), column = 1,
+                show = worldWallOrRain),
             Group("lyric_cockpit_layout", "Layout", lm, listOf(rows(cockpitLayout)), column = 0,
                 show = side),
             Group("lyric_cockpit_appearance", "Appearance", lm, listOf(rows(cockpitLook)), column = 1,
@@ -943,6 +977,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             hit.group.id == "lyric_world_tuning" -> LyricsModule.LyricMode.WORLD
             hit.row != null -> when {
                 hit.row.key.startsWith("wall") -> LyricsModule.LyricMode.WALL
+                hit.row.key.startsWith("rain") -> LyricsModule.LyricMode.GRAVITY_RAIN
                 hit.row.key.startsWith("side") -> LyricsModule.LyricMode.COCKPIT
                 hit.row.key in setOf(
                     "scale", "multiLineScale", "distance", "worldLyricLines", "worldLyricLayout", "stanzaTilt",
@@ -952,7 +987,19 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     "aboveGround", "avoidBlocks", "spread",
                 ) -> LyricsModule.LyricMode.WORLD
                 hit.row.key in setOf(
-                    "lyricColors", "textColor", "translationColor", "rainbowSpeed", "ktvMode", "ktvInstrumental",
+                    "lyricColors", "textColor", "translationColor", "rainbowSpeed",
+                ) -> {
+                    val cur = currentLyricConfigMode(lm)
+                    when {
+                        cur == LyricsModule.LyricMode.WALL || cur == LyricsModule.LyricMode.WORLD ||
+                            cur == LyricsModule.LyricMode.GRAVITY_RAIN -> cur
+                        lm.wallVisible() -> LyricsModule.LyricMode.WALL
+                        lm.rainVisible() -> LyricsModule.LyricMode.GRAVITY_RAIN
+                        else -> LyricsModule.LyricMode.WORLD
+                    }
+                }
+                hit.row.key in setOf(
+                    "ktvMode", "ktvInstrumental",
                     "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
                 ) -> {
                     val cur = currentLyricConfigMode(lm)
@@ -1604,7 +1651,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
     private fun rowHeight(r: Row): Float = when (r.ctl) {
         Ctl.LYRIC_STYLE_PICKER -> {
             val total = LyricsModule.LyricMode.entries.size + 1
-            val cols = if (debugMode) minOf(4, total) else if (total <= 5) total else minOf(4, (total + 1) / 2)
+            val cols = if (total <= 5) total else minOf(4, (total + 1) / 2)
             val rows = (total + cols - 1) / cols
             val tileH = if (debugMode) 42f else 66f
             val gap = if (debugMode) 3f else 6f
@@ -1815,7 +1862,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
             val modes = LyricsModule.LyricMode.entries
             val activeModes = lm.activeModes()
             val total = modes.size + 1
-            val cols = if (compact) minOf(4, total) else if (total <= 5) total else minOf(4, (total + 1) / 2)
+            val cols = if (total <= 5) total else minOf(4, (total + 1) / 2)
             val rows = (total + cols - 1) / cols
             val gap = if (compact) 3f else 6f
             val inset = if (compact) 3f else 7f
@@ -2078,6 +2125,21 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 lm.wallMaxDistance.setValue(36)
                 lm.wallFallback.setValue(0)
                 lm.wallWordPop.set(true)
+                setBool("translation", true)
+            }
+            LyricPreset.GRAVITY_RAIN -> {
+                lm.setActiveModes(setOf(LyricsModule.LyricMode.GRAVITY_RAIN))
+                selectedLyricConfigMode = LyricsModule.LyricMode.GRAVITY_RAIN
+                lm.rainScale.setValue(0f)
+                lm.rainLines.setValue(1)
+                lm.rainDistance.setValue(16f)
+                lm.rainDropHeight.setValue(16f)
+                lm.rainSpread.setValue(36f)
+                lm.rainLook.setValue(1)
+                lm.rainSplitColumns.set(false)
+                lm.rainLatinMode.setValue(0)
+                lm.rainRipple.set(true)
+                lm.rainRippleScale.setValue(0.45f)
                 setBool("translation", true)
             }
             LyricPreset.MINIMAL -> {
