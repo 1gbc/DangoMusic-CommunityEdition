@@ -95,10 +95,18 @@ object WallLyricPlacer {
     private val pitchOffsets = doubleArrayOf(0.0, -10.0, 10.0, -22.0, 22.0, -36.0, 36.0, 16.0)
 
     fun findCandidates(probe: WallProbe, query: WallCellQuery): List<WallCandidate> =
-        findCandidates(probe, query, emptyList())
+        findCandidates(probe, query, emptyList(), null)
+
+    /**
+     * Records whether the lines already on the walls could have changed the outcome of one
+     * [place] call. When they could not, searching again with fewer of them gives the same answer.
+     */
+    internal class PlaceTrace {
+        var occupiedMattered = false
+    }
 
     private fun findCandidates(
-        probe: WallProbe, query: WallCellQuery, occupied: List<WallPlacement>,
+        probe: WallProbe, query: WallCellQuery, occupied: List<WallPlacement>, trace: PlaceTrace?,
     ): List<WallCandidate> {
         val view = probe.viewDir.unit() ?: return emptyList()
         if (!probe.maxDistance.isFinite() || probe.maxDistance <= 0 || !probe.eye.length().isFinite()) return emptyList()
@@ -155,11 +163,15 @@ object WallLyricPlacer {
                 add(FlankingWall(anchor, face, yawDeg))
             }
         }
+        // The occupied placements come first in flankingWalls.
+        val occupiedWalls = occupied.count { it.face.ny == 0 }
         val horizontalCandidates = expandHits(horizontalVoxels) { voxel ->
             var preferredYaw = cardinalYaw
             if (voxel.face == WallFace.UP) {
                 var nearest = Double.POSITIVE_INFINITY
-                for ((anchor, face, yawDeg) in flankingWalls) {
+                var chosen = -1
+                for ((index, wall) in flankingWalls.withIndex()) {
+                    val (anchor, face, yawDeg) = wall
                     val dx = voxel.x + 0.5 - anchor.x
                     val dz = voxel.z + 0.5 - anchor.z
                     val distance = hypot(dx, dz)
@@ -169,8 +181,11 @@ object WallLyricPlacer {
                     ) {
                         nearest = distance
                         preferredYaw = yawDeg
+                        chosen = index
                     }
                 }
+                // A floor aligned to a line that is already placed would be laid out differently without it.
+                if (chosen in 0 until occupiedWalls) trace?.occupiedMattered = true
             }
             preferredYaw
         }
@@ -270,6 +285,12 @@ object WallLyricPlacer {
         probe: WallProbe, content: WallTextContent, measure: WallLineMeasure, query: WallCellQuery,
         clear: WallClearQuery = unobstructed, occupied: List<WallPlacement> = emptyList(), placedAtNanos: Long = 0L,
         frozenSongMs: Long = 0L,
+    ): WallPlacement? = place(probe, content, measure, query, clear, occupied, placedAtNanos, frozenSongMs, null)
+
+    internal fun place(
+        probe: WallProbe, content: WallTextContent, measure: WallLineMeasure, query: WallCellQuery,
+        clear: WallClearQuery, occupied: List<WallPlacement>, placedAtNanos: Long, frozenSongMs: Long,
+        trace: PlaceTrace?,
     ): WallPlacement? {
         if (content.main.isBlank()) return null
         val view = probe.viewDir.unit() ?: return null
@@ -306,7 +327,7 @@ object WallLyricPlacer {
             OccupiedProjection(dir, occ.center, occ.face, occ.planeCoord, weight, inFront, sx, sy)
         }
         val cachedQuery = CachedCellQuery(query)
-        val candidates = findCandidates(probe, cachedQuery, occupied)
+        val candidates = findCandidates(probe, cachedQuery, occupied, trace)
         val widths = HashMap<String, Float>()
         val cachedMeasure = WallLineMeasure { text -> widths.getOrPut(text) { measure.width(text) } }
         fun bestOn(candidates: List<WallCandidate>): WallPlacement? {
@@ -406,7 +427,11 @@ object WallLyricPlacer {
                     }
                     if (!(cornerClear(u0, v0) && cornerClear(u0, v1) &&
                             cornerClear(u1, v0) && cornerClear(u1, v1))) continue
-                    if (neighbors.any { it.overlaps(fitted.bounds) }) continue
+                    if (neighbors.any { it.overlaps(fitted.bounds) }) {
+                        // The only hard rejection caused by lines that are already placed.
+                        trace?.occupiedMattered = true
+                        continue
+                    }
                     best = fitted
                     bestScore = score
                 }
@@ -787,9 +812,18 @@ class WallLyricTrail(private val clockNanos: () -> Long = System::nanoTime) {
                 current = null
                 if (probe.maxDistance > 0 && !content.main.isBlank()) {
                     val occupied = retired.toList()
+                    val trace = WallLyricPlacer.PlaceTrace()
                     for (evictions in 0..occupied.size) {
-                        current = WallLyricPlacer.place(probe, content, measure, query, clear,
-                            occupied.drop(evictions), now, songMs) ?: continue
+                        trace.occupiedMattered = false
+                        val placed = WallLyricPlacer.place(probe, content, measure, query, clear,
+                            occupied.drop(evictions), now, songMs, trace)
+                        if (placed == null) {
+                            // Nothing here was blocked by an older line, so dropping more of them and
+                            // running the whole search again cannot find a spot either.
+                            if (!trace.occupiedMattered) break
+                            continue
+                        }
+                        current = placed
                         repeat(max(evictions, occupied.size + 1 - budget)) { exitOldest(now) }
                         break
                     }

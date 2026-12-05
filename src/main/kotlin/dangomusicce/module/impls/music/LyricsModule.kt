@@ -28,6 +28,7 @@ import dangomusicce.lyrics.WallLyricTrail
 import dangomusicce.lyrics.WallPlacement
 import dangomusicce.lyrics.WallPopSample
 import dangomusicce.lyrics.WallProbe
+import dangomusicce.lyrics.WallSearchBackoff
 import dangomusicce.lyrics.WallSongState
 import dangomusicce.lyrics.WallSurfaceFold
 import dangomusicce.lyrics.WallTextContent
@@ -700,7 +701,7 @@ class LyricsModule : Module() {
     private var lastWallSongPos: Long? = null
     private var lastWallLineKey: WallLineKey? = null
     private var lastWallWorldToken: Any? = null
-    private var wallSearchThrottleNanos = 0L
+    private val wallSearchBackoff = WallSearchBackoff()
     private var wallFallbackFloating: Floating? = null
     private val wallFallbackFading = mutableListOf<Floating>()
     private var wallFallbackLineKey: WallLineKey? = null
@@ -1868,7 +1869,7 @@ class LyricsModule : Module() {
         activeWallInterlude = null
         lastWallSongPos = null
         lastWallLineKey = null
-        wallSearchThrottleNanos = 0L
+        wallSearchBackoff.reset()
         wallFallbackFloating = null
         wallFallbackFading.clear()
         wallFallbackLineKey = null
@@ -2561,7 +2562,7 @@ class LyricsModule : Module() {
                 activeWallInterlude = songState
             }
             lastWallLineKey = null
-            wallSearchThrottleNanos = 0L
+            wallSearchBackoff.reset()
         } else {
             activeWallInterlude = null
             if (songState is WallSongState.Line) {
@@ -2580,14 +2581,14 @@ class LyricsModule : Module() {
         val newLine = key != lastWallLineKey
         if (newLine) {
             lastWallLineKey = key
-            wallSearchThrottleNanos = 0L
+            wallSearchBackoff.reset()
         }
         val query = WallCellQuery(platform::wallCell)
         val budget = wallLines.value
         wallTrail.tick(query, budget)
         val shouldSearch = songState !is WallSongState.Interlude &&
             (newLine || (lyric != null && wallTrail.active() == null &&
-                (wallSearchThrottleNanos == 0L || now - wallSearchThrottleNanos >= 400_000_000L)))
+                wallSearchBackoff.due(now, eye, direction)))
         if (shouldSearch) {
             // The trail memoizes attempt keys. Keep retry identity separate from lyric identity.
             val content = WallTextContent(lyric?.text.orEmpty(),
@@ -2602,7 +2603,8 @@ class LyricsModule : Module() {
                 platform.windowHeight, maxDistance, wallScale.value)
             val placement = wallTrail.promoteOrPlace(Any(), content, pos, probe,
                 WallLineMeasure(::strW), query, platform::clearFraction, budget)
-            wallSearchThrottleNanos = now
+            // 没有歌词行（间隙）时本来就不找墙，不算一次失败
+            wallSearchBackoff.record(now, eye, direction, found = placement != null || lyric == null)
             if (placement != null && lyric != null) {
                 val schedule = WallWordPopSchedule.build(lyric, estimatedDurMs)
                 wallPlacementLines[placement.placedAtNanos] = WallLine(lyric, endMs, false, pos, schedule)
