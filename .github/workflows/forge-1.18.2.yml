@@ -1,0 +1,61 @@
+name: Forge 1.18.2
+
+on:
+  push:
+    branches: [1.18.2-forge, port/gtnh-1.7.10]
+    paths:
+      - 'forge-1.18.2/**'
+      - 'src/**'
+      - 'core/**'
+      - 'tools/**'
+      - '.github/workflows/forge-1.18.2.yml'
+  pull_request:
+    branches: [port/gtnh-1.7.10]
+    paths:
+      - 'forge-1.18.2/**'
+      - 'src/**'
+      - 'core/**'
+      - 'tools/**'
+      - '.github/workflows/forge-1.18.2.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: forge-1.18.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build, reobfuscate and run regression tests
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+      - name: Verify rendering with Mesa
+        run: xvfb-run -a ./gradlew renderTest --no-daemon
+      - name: Verify mod construction with the Forge launcher
+        run: ./gradlew runData --no-daemon
+      - name: Verify installable JAR
+        shell: pwsh
+        run: ./Verify-Artifact.ps1 -Path (Get-Item build/libs/*-1.18.2-forge.jar).FullName
+      - name: Keep test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-1.18.2-test-reports
+          path: |
+            forge-1.18.2/build/reports/tests/
+            forge-1.18.2/run/data/logs/
