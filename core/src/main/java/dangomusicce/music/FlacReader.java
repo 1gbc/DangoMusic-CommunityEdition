@@ -21,9 +21,29 @@ public final class FlacReader implements java.io.Closeable {
     private byte[] expectedHash, hashBuffer;
     private java.security.MessageDigest digest;
 
+    private static int skipId3v2(byte[] bytes) {
+        if (bytes.length < 10 || bytes[0] != 'I' || bytes[1] != 'D' || bytes[2] != '3') return 0;
+        int tagSize = ((bytes[6] & 0x7F) << 21)
+            | ((bytes[7] & 0x7F) << 14)
+            | ((bytes[8] & 0x7F) << 7)
+            | (bytes[9] & 0x7F);
+        int footer = (bytes[5] & 0x10) != 0 ? 10 : 0;
+        int offset = 10 + tagSize + footer;
+        return offset > 0 && offset < bytes.length ? offset : 0;
+    }
+
+    private static boolean hasTrailingTag(byte[] bytes, int pos) {
+        if (pos + 3 <= bytes.length && bytes[pos] == 'T' && bytes[pos + 1] == 'A' && bytes[pos + 2] == 'G') return true;
+        return pos + 8 <= bytes.length
+            && bytes[pos] == 'A' && bytes[pos + 1] == 'P' && bytes[pos + 2] == 'E' && bytes[pos + 3] == 'T'
+            && bytes[pos + 4] == 'A' && bytes[pos + 5] == 'G' && bytes[pos + 6] == 'E' && bytes[pos + 7] == 'X';
+    }
+
     public FlacReader(byte[] bytes) {
         require(bytes.length <= 64 * 1024 * 1024, "FLAC input exceeds download limit");
         input = new Bits(bytes);
+        int id3Offset = skipId3v2(bytes);
+        if (id3Offset > 0) input.seek(id3Offset);
         require(input.read(32) == 0x664c6143L, "Invalid FLAC signature");
         boolean last = false, first = true;
         while (!last) {
@@ -61,13 +81,20 @@ public final class FlacReader implements java.io.Closeable {
 
     public Block readFrame() {
         if (closed || ended) return null;
+        if (total > 0 && decoded >= total) {
+            ended = true;
+            return null;
+        }
         if (input.atEnd()) {
             require(total == 0 || decoded == total, "Truncated FLAC audio");
-            if (digest != null) require(java.util.Arrays.equals(expectedHash, digest.digest()), "FLAC PCM MD5 mismatch");
             ended = true;
             return null;
         }
         int start = input.bytePosition();
+        if (decoded > 0 && hasTrailingTag(input.data, start)) {
+            ended = true;
+            return null;
+        }
         int sync = (int) input.read(16);
         require((sync & 0xfffe) == 0xfff8, "Invalid FLAC frame sync");
         int variable = sync & 1;

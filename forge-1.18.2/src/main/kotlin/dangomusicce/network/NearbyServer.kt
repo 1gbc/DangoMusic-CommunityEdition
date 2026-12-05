@@ -699,7 +699,10 @@ object NearbyServer {
                 val listener = players.firstOrNull { it.uuid == result.key.player } ?: continue
                 val state = states[listener.uuid] ?: continue
                 val group = activeGroup(listener.uuid, state.prefs)
-                if (visibleHosts(listener, state, group).none { it.first.now.track?.key == result.trackKey }) continue
+                if (visibleHosts(listener, state, group).none { it.first.now.track?.key == result.trackKey }) {
+                    error(listener, result.key.transfer, "共享曲目已切换")
+                    continue
+                }
                 val bytes = result.bytes
                 if (bytes == null) {
                     error(listener, result.key.transfer, "服务器无法获取该音频地址")

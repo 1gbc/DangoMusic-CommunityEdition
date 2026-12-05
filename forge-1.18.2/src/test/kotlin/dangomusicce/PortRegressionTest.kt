@@ -1,6 +1,11 @@
 package dangomusicce
 
 import dangomusicce.gfx.WorldLyricCamera
+import dangomusicce.lyrics.LyricLine
+import dangomusicce.music.FlacReader
+import dangomusicce.music.NearbyAudioPlayer
+import dangomusicce.multiplayer.RemoteHost
+import dangomusicce.multiplayer.SharedTrack
 import dangomusicce.network.MusicGroups
 import dangomusicce.platform.KeyMap
 import dangomusicce.platform.Keys
@@ -105,5 +110,93 @@ class PortRegressionTest {
         MusicGroups.attach(second)
         assertTrue(MusicGroups.all().isEmpty())
         assertTrue(MusicGroups.groupsOf(owner).isEmpty())
+    }
+
+    @Test
+    fun `FLAC reader handles ID3v2 prefix trailing tags and EOF MD5 mismatch while rejecting truncated audio`() {
+        fun crc8(data: ByteArray, start: Int, end: Int): Int {
+            var v = 0
+            for (i in start until end) {
+                v = v xor (data[i].toInt() and 0xFF)
+                repeat(8) { v = if ((v and 0x80) != 0) ((v shl 1) xor 0x07) and 0xFF else (v shl 1) and 0xFF }
+            }
+            return v
+        }
+        fun crc16(data: ByteArray, start: Int, end: Int): Int {
+            var v = 0
+            for (i in start until end) {
+                v = v xor ((data[i].toInt() and 0xFF) shl 8)
+                repeat(8) { v = if ((v and 0x8000) != 0) ((v shl 1) xor 0x8005) and 0xFFFF else (v shl 1) and 0xFFFF }
+            }
+            return v
+        }
+        fun buildTaggedFlac(declaredSamples: Long, appendTag: Boolean): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            // 14-byte ID3v2 header (10 bytes + 4-byte payload)
+            out.write(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4))
+            // fLaC signature + final STREAMINFO metadata block (34 bytes)
+            out.write(byteArrayOf('f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(), 0x80.toByte(), 0, 0, 34))
+            val info = ByteArray(34)
+            info[0] = 0; info[1] = 16; info[2] = 0; info[3] = 16 // min/max block = 16
+            // rate=44100 (20b), channels-1=0 (3b), depth-1=15 (5b), total=declaredSamples (36b)
+            val packed = (44100L shl 44) or (0L shl 41) or (15L shl 36) or declaredSamples
+            for (i in 0..7) info[10 + i] = ((packed ushr (56 - i * 8)) and 0xFF).toByte()
+            for (i in 18..33) info[i] = 0x5A.toByte() // deliberate non-zero mismatched MD5
+            out.write(info)
+            // Frame: fixed 44100Hz mono 16-bit 16-sample CONSTANT subframe (= 42)
+            val frame = ByteArray(11)
+            frame[0] = 0xFF.toByte(); frame[1] = 0xF8.toByte()
+            frame[2] = 0x69.toByte() // sizeCode=6 (8-bit size-1), rateCode=9 (44100Hz)
+            frame[3] = 0x08.toByte() // mono, 16-bit
+            frame[4] = 0x00 // sample/frame number 0
+            frame[5] = 15   // blocksize - 1
+            frame[6] = crc8(frame, 0, 6).toByte()
+            frame[7] = 0x00 // padding=0, CONSTANT, no wasted bits
+            frame[8] = 0x00; frame[9] = 42 // sample = 42
+            val fCrc = crc16(frame, 0, 10)
+            out.write(frame, 0, 10)
+            out.write((fCrc ushr 8) and 0xFF)
+            out.write(fCrc and 0xFF)
+            if (appendTag) {
+                val id3v1 = ByteArray(128)
+                id3v1[0] = 'T'.code.toByte(); id3v1[1] = 'A'.code.toByte(); id3v1[2] = 'G'.code.toByte()
+                out.write(id3v1)
+            }
+            return out.toByteArray()
+        }
+
+        val tagged = buildTaggedFlac(16L, appendTag = true)
+        val probeCls = Class.forName("dangomusicce.music.Mp3Probe")
+        val probeInst = probeCls.getField("INSTANCE").get(null)
+        val kind = probeCls.getMethod("kind", ByteArray::class.java).invoke(probeInst, tagged)
+        assertEquals("flac", kind)
+        FlacReader(tagged).use { reader ->
+            val block = reader.readFrame()
+            assertNotNull(block)
+            assertEquals(16, block!!.samples.size)
+            assertEquals(42.toShort(), block.samples[0])
+            assertNull(reader.readFrame())
+        }
+
+        val truncated = buildTaggedFlac(32L, appendTag = false)
+        FlacReader(truncated).use { reader ->
+            assertNotNull(reader.readFrame())
+            assertThrows(IllegalArgumentException::class.java) { reader.readFrame() }
+        }
+    }
+
+    @Test
+    fun `nearby audio player cancels pending relays on stop`() {
+        var cancelCalls = 0
+        NearbyAudioPlayer.relay = object : NearbyAudioPlayer.Relay {
+            override fun request(trackKey: String, url: String?, timeoutMs: Long): ByteArray? = null
+            override fun cancelAll() { cancelCalls++ }
+        }
+        try {
+            NearbyAudioPlayer.stop()
+            assertTrue(cancelCalls >= 1)
+        } finally {
+            NearbyAudioPlayer.relay = null
+        }
     }
 }

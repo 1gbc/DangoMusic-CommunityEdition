@@ -17,6 +17,7 @@ class ModernMusicScreen(
 
     override fun init() {
         enteringFreecam = false
+        McCompat.setKeyRepeat(true)
         screen.canEnterFreecam = { FreecamScreen.canEnter() }
         screen.onEnterFreecam = {
             if (FreecamScreen.canEnter()) {
@@ -33,6 +34,7 @@ class ModernMusicScreen(
     }
 
     override fun removed() {
+        McCompat.setKeyRepeat(false)
         if (!enteringFreecam) {
             dangomusicce.client.DebugHudSession.reset()
             screen.closeSettingsPage()

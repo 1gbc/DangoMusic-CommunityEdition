@@ -36,7 +36,11 @@ object NeteaseApi {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
     private val cookieFile get() = DangoMusic.instance.accountsDir.resolve("netease_cookie.dat")
+    private val cookieLoadLock = Any()
+    private val warmingCookie = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var cachedCookie: String? = null
+    @Volatile private var cookieLoaded = false
+    @Volatile private var lastCookieFailNanos = 0L
 
     @Volatile var nickname: String = ""
         private set
@@ -45,22 +49,52 @@ object NeteaseApi {
     @Volatile var avatarUrl: String = ""
         private set
 
-    private fun cookie(): String = cachedCookie ?: synchronized(this) {
-        cachedCookie ?: try {
-            SessionFiles.read(cookieFile)?.let { String(it, StandardCharsets.UTF_8) }.orEmpty()
-        } catch (e: Exception) {
-            DangoLogger.warn("NetEase session unavailable: {}", e.javaClass.simpleName)
-            ""
-        }.also { cachedCookie = it }
+    fun warmupSession() {
+        if (cookieLoaded) return
+        val failedAt = lastCookieFailNanos
+        if (failedAt != 0L && System.nanoTime() - failedAt < 15_000_000_000L) return
+        if (!warmingCookie.compareAndSet(false, true)) return
+        Thread({
+            try {
+                loadCookieBlocking()
+            } finally {
+                warmingCookie.set(false)
+            }
+        }, "Dango-NeteaseSessionWarmup").apply { isDaemon = true }.start()
     }
 
-    val loggedIn: Boolean get() = cookie().contains("MUSIC_U=")
+    private fun loadCookieBlocking(): String = synchronized(cookieLoadLock) {
+        if (cookieLoaded) return cachedCookie.orEmpty()
+        try {
+            val loaded = SessionFiles.read(cookieFile)?.let { String(it, StandardCharsets.UTF_8) } ?: ""
+            cachedCookie = loaded
+            cookieLoaded = true
+            lastCookieFailNanos = 0L
+            loaded
+        } catch (e: Exception) {
+            DangoLogger.warn("NetEase session unavailable: {}", e.javaClass.simpleName)
+            lastCookieFailNanos = System.nanoTime()
+            cachedCookie.orEmpty()
+        }
+    }
+
+    private fun cookie(): String = if (cookieLoaded) cachedCookie.orEmpty() else loadCookieBlocking()
+
+    val loggedIn: Boolean
+        get() {
+            if (!cookieLoaded) warmupSession()
+            return cachedCookie?.contains("MUSIC_U=") == true
+        }
 
     /** 扫码登录成功后保存 Cookie，并清掉缓存的账号信息 */
-    @Synchronized fun saveCookie(cookie: String) {
-        if (cookie.isEmpty()) java.nio.file.Files.deleteIfExists(cookieFile)
-        else SessionFiles.write(cookieFile, cookie.toByteArray(StandardCharsets.UTF_8))
-        cachedCookie = cookie
+    fun saveCookie(cookie: String) {
+        synchronized(cookieLoadLock) {
+            if (cookie.isEmpty()) java.nio.file.Files.deleteIfExists(cookieFile)
+            else SessionFiles.write(cookieFile, cookie.toByteArray(StandardCharsets.UTF_8))
+            cachedCookie = cookie
+            cookieLoaded = true
+            lastCookieFailNanos = 0L
+        }
         resetUser()
     }
 

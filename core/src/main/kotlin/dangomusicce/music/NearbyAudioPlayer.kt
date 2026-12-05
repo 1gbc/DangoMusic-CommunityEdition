@@ -29,6 +29,7 @@ object NearbyAudioPlayer {
     /** Implemented by the client network layer; blocking, called from the loader thread. */
     interface Relay {
         fun request(trackKey: String, url: String?, timeoutMs: Long): ByteArray?
+        fun cancelAll() {}
     }
 
     @Volatile var relay: Relay? = null
@@ -53,6 +54,7 @@ object NearbyAudioPlayer {
     @Volatile private var currentPlaying = true
     @Volatile private var suppressed = false
     @Volatile private var userPaused = false
+    @Volatile private var streamEnded = false
     @Volatile private var userStoppedKey: String? = null
     @Volatile private var baseMs = 0L
     @Volatile private var clockStartNanos = 0L
@@ -120,9 +122,16 @@ object NearbyAudioPlayer {
             return
         }
         if (!userPaused && host.playing != currentPlaying) setPaused(!host.playing)
-        if (!userPaused && host.playing && state == State.PLAYING) {
+        if (!userPaused && host.playing) {
             val expected = hostPosition(host)
-            if (expected > 0 && abs(expected - positionMs) > 1500L) seekInternal(expected)
+            if (streamEnded) {
+                if (expected >= 0 && (expected + 1500L < pausedAtMs || (pausedAtMs > 2000L && expected < 2500L))) {
+                    streamEnded = false
+                    seekInternal(expected)
+                }
+            } else if (state == State.PLAYING && expected > 0 && abs(expected - positionMs) > 1500L) {
+                seekInternal(expected)
+            }
         }
         if (state == State.ERROR && System.nanoTime() - failedAtNanos > 30_000_000_000L) {
             start(host, track)
@@ -157,6 +166,7 @@ object NearbyAudioPlayer {
     @Synchronized
     fun stop() {
         ++generation
+        relay?.cancelAll()
         closeOutput()
         bytes = null
         active = null
@@ -169,12 +179,14 @@ object NearbyAudioPlayer {
         pausedAtMs = 0L
         suppressed = false
         userPaused = false
+        streamEnded = false
         userStoppedKey = null
     }
 
     @Synchronized
     private fun start(host: RemoteHost, track: SharedTrack) {
         ++generation
+        relay?.cancelAll()
         closeOutput()
         bytes = null
         active = host
@@ -185,6 +197,7 @@ object NearbyAudioPlayer {
         pausedAtMs = baseMs
         route = ""
         userPaused = false
+        streamEnded = false
         state = if (host.playing && !suppressed) State.LOADING else State.PAUSED
         message = "正在连接音源…"
         val gen = generation
@@ -265,6 +278,7 @@ object NearbyAudioPlayer {
             if (gen != generation) return
             bytes = data
             route = routeLabel
+            streamEnded = false
             state = if (currentPlaying && !suppressed) State.LOADING else State.PAUSED
             message = if (routeLabel == "L3") "服务器中转" else "缓冲中…"
             val start = hostPosition(host).coerceAtLeast(0L)
@@ -296,6 +310,7 @@ object NearbyAudioPlayer {
                     synchronized(this) {
                         if (gen == generation && state == State.PLAYING) {
                             pausedAtMs = positionMs
+                            streamEnded = true
                             state = State.PAUSED
                         }
                     }
@@ -404,6 +419,7 @@ object NearbyAudioPlayer {
         val data = bytes ?: return
         val gen = ++generation
         closeOutput()
+        streamEnded = false
         baseMs = ms
         pausedAtMs = ms
         state = if (currentPlaying) State.LOADING else State.PAUSED

@@ -121,6 +121,7 @@ class MusicScreen(
     private var closingAlpha = 1f
     private var closed = false
     private var openKeyHeld = false
+    private val heldActionKeys = HashSet<Int>()
     private var lastNanos = 0L
     /** 换页（含换歌单 / 设置换标签 / 新搜索 / 列表↔封面墙）就重新播入场动画 */
     private var pageKey = ""
@@ -130,6 +131,7 @@ class MusicScreen(
         if (MusicSources.selected == MusicSource.APPLE) AppleWebPlayer.restoreNativeIfNeeded()
         if (closingAt != 0L) return // 关闭期间的窗口尺寸变化不重新播放入场。
         closed = false
+        heldActionKeys.clear()
         openKeyHeld = platform.isKeyDown(module.openKey.value)
         if (ScreenState.context == null) ScreenState.context = DangoClient.gfx.newCanvas()
         openedAt = System.currentTimeMillis()
@@ -146,6 +148,7 @@ class MusicScreen(
         val now = System.currentTimeMillis()
         closingAlpha = opacity(now)
         closingAt = now
+        heldActionKeys.clear()
         settings.closePage()
         tracks.scrollbarUp()
         tracks.queueDrag.cancel()
@@ -992,13 +995,13 @@ class MusicScreen(
             if (hit == null) lyricsPage.dismissMenu() else hit.second()
             return
         }
-        if (hit != null && !barRect.contains(mx, my) && !sidebar.menuOpen &&
-            tracks.queueDrag.down(mx, my, hit)) return
-        tracks.queueDrag.resetClick()
         settings.onClickElsewhere(hit)
         if (hit == null || hit.first !== sidebar.searchRect) sidebar.searchFocused = false
         if (hit == null || !sidebar.isMenuHit(hit.first)) sidebar.menuOpen = false
         if (hit == null || hit.first !== tracks.filterRect) tracks.filterFocused = false
+        if (hit != null && !barRect.contains(mx, my) && !sidebar.menuOpen &&
+            tracks.queueDrag.down(mx, my, hit)) return
+        tracks.queueDrag.resetClick()
         if (canPullLibrary() && grid.area.contains(mx, my) && !barRect.contains(mx, my)) {
             libraryPull = LibraryPull(mx, my, hit?.second)
         } else hit?.second?.invoke()
@@ -1155,9 +1158,13 @@ class MusicScreen(
         if (module.matchesOpenKey(keyCode)) {
             if (!openKeyHeld) {
                 openKeyHeld = true
+                heldActionKeys.add(keyCode)
                 module.consumeOpenKey()
                 close()
             }
+            return
+        }
+        if (keyCode != Keys.NONE && keyCode != Keys.LEFT && keyCode != Keys.RIGHT && !heldActionKeys.add(keyCode)) {
             return
         }
         // 自己设的快捷键在播放器里也能用
@@ -1179,6 +1186,7 @@ class MusicScreen(
 
     /** 松开打开键后，下一次按下才是关闭；长按重复事件不算新按下。 */
     fun keyReleased(keyCode: Int) {
+        heldActionKeys.remove(keyCode)
         if (keyCode == module.openKey.value) openKeyHeld = false
     }
 }

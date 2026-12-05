@@ -252,6 +252,10 @@ internal object McCompat {
 
     fun beforeGui() {}
 
+    fun setKeyRepeat(enabled: Boolean) {
+        Minecraft.getInstance().keyboardHandler.setSendRepeatsToGui(enabled)
+    }
+
     fun notifyNoGl(again: Boolean = false) {}
 
     private fun camera() = Minecraft.getInstance().gameRenderer.mainCamera

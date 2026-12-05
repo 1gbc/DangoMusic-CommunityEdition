@@ -100,6 +100,8 @@ object NearbyClient {
         NearbyAudioPlayer.relay = object : NearbyAudioPlayer.Relay {
             override fun request(trackKey: String, url: String?, timeoutMs: Long): ByteArray? =
                 requestRelay(trackKey, url, timeoutMs)
+
+            override fun cancelAll() = cancelPendingRelays()
         }
     }
 

@@ -767,6 +767,7 @@ object MusicPlayer {
         // 暂停时拖动：停在新位置，仍保持暂停
         if (pendingFade?.pausing == true) state = State.PAUSED
         if (state == State.PAUSED) pausedAtMs = target
+        seekBaseMs = target
         val gen = ++generation
         stopLine()
         startDecode(gen, bytes, target, fadeIn)

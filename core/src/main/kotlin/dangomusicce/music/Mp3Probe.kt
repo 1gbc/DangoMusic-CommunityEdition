@@ -7,9 +7,24 @@ internal object Mp3Probe {
         return try { AudioDecoder.open(bytes).use { it.read()?.length?.let { length -> length > 0 } == true } } catch (_: Exception) { false }
     }
 
+    internal fun skipId3v2(bytes: ByteArray): Int {
+        if (bytes.size < 10 || bytes[0] != 'I'.code.toByte() || bytes[1] != 'D'.code.toByte() || bytes[2] != '3'.code.toByte()) {
+            return 0
+        }
+        val tagSize = ((bytes[6].toInt() and 0x7F) shl 21) or
+            ((bytes[7].toInt() and 0x7F) shl 14) or
+            ((bytes[8].toInt() and 0x7F) shl 7) or
+            (bytes[9].toInt() and 0x7F)
+        val footer = if ((bytes[5].toInt() and 0x10) != 0) 10 else 0
+        val offset = 10 + tagSize + footer
+        return if (offset in 10 until bytes.size) offset else 0
+    }
+
     fun kind(bytes: ByteArray): String {
         fun tag(offset: Int, text: String) = bytes.size >= offset + text.length && text.indices.all { bytes[offset + it].toInt() and 255 == text[it].toInt() }
+        val flacOffset = skipId3v2(bytes)
         return when {
+            tag(flacOffset, "fLaC") -> "flac"
             tag(0, "fLaC") -> "flac"
             tag(0, "OggS") -> {
                 // 第一个 Ogg 页的段表之后才是识别包，不能只凭 OggS 推断编码。

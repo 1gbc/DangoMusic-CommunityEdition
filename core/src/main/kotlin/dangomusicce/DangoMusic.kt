@@ -50,5 +50,6 @@ class DangoMusic private constructor(val platform: Platform) {
         configManager.load()
         eventManager.addListener(configManager)
         configManager.installShutdownHook()
+        dangomusicce.music.NeteaseApi.warmupSession()
     }
 }

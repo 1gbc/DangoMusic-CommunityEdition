@@ -56,8 +56,6 @@ internal class GroupPage(private val screen: MusicScreen) {
     private var nameText = ""
     private var nameRect = LayoutBounds()
     private var leaveArmedUntil = 0L
-    private var lastTyped = '\u0000'
-    private var lastTypedAt = 0L
     private val buttonHover = HashMap<String, Spring>()
 
     private val cardGlass = GlassStyle(
@@ -97,36 +95,17 @@ internal class GroupPage(private val screen: MusicScreen) {
     fun keyTyped(typedChar: Char, keyCode: Int): Boolean {
         if (!editing) return false
         when {
-            keyCode == Keys.ESCAPE -> {
-                lastTyped = '\u0000'
-                editing = false
-            }
+            keyCode == Keys.ESCAPE -> editing = false
             keyCode == Keys.RETURN || keyCode == Keys.NUMPADENTER -> createGroup()
-            keyCode == Keys.BACK -> {
-                lastTyped = '\u0000'
-                if (nameText.isNotEmpty()) nameText = nameText.dropLast(1)
-            }
+            keyCode == Keys.BACK -> if (nameText.isNotEmpty()) nameText = nameText.dropLast(1)
             DangoClient.platform.ctrlDown && keyCode == Keys.V -> {
-                lastTyped = '\u0000'
                 val clip = DangoClient.platform.clipboard
                     .replace(Regex("[\\r\\n]"), " ")
                     .filter { Keys.isAllowedChar(it) }
                 nameText = (nameText + clip).take(24)
             }
-            DangoClient.platform.ctrlDown && keyCode == Keys.A -> {
-                lastTyped = '\u0000'
-                nameText = ""
-            }
-            Keys.isAllowedChar(typedChar) -> {
-                // Some IMEs deliver one committed SDL text character twice in the
-                // same frame. Ignore an exact duplicate within 10 ms; normal key
-                // repeat is much slower.
-                val now = System.nanoTime()
-                if (typedChar == lastTyped && now - lastTypedAt in 0L..10_000_000L) return true
-                lastTyped = typedChar
-                lastTypedAt = now
-                nameText = (nameText + typedChar).take(24)
-            }
+            DangoClient.platform.ctrlDown && keyCode == Keys.A -> nameText = ""
+            Keys.isAllowedChar(typedChar) -> nameText = (nameText + typedChar).take(24)
         }
         return true
     }
@@ -279,7 +258,7 @@ internal class GroupPage(private val screen: MusicScreen) {
     }
 
     private fun drawInvites(data: GroupUi, top: Float, x: Float, width: Float): Float {
-        val invites = data.invites.take(3)
+        val invites = data.invites
         val card = LayoutBounds(x, top, width, 44f + invites.size.coerceAtLeast(1) * 34f)
         cardBox(card)
         sectionTitle(I18n.text("Invitations"), card.x + 20f, card.y + 15f)
@@ -306,7 +285,7 @@ internal class GroupPage(private val screen: MusicScreen) {
     }
 
     private fun drawOpenGroups(data: GroupUi, top: Float, x: Float, width: Float): Float {
-        val groups = data.groups.take(3)
+        val groups = data.groups
         val card = LayoutBounds(x, top, width, 44f + groups.size.coerceAtLeast(1) * 34f)
         cardBox(card)
         sectionTitle(I18n.text("Open groups"), card.x + 20f, card.y + 15f)
@@ -480,7 +459,7 @@ internal class GroupPage(private val screen: MusicScreen) {
     }
 
     private fun drawInvitePlayers(data: GroupUi, group: GroupView, top: Float, x: Float, width: Float): Float {
-        val others = data.players.filter { it.name !in group.members }.take(3)
+        val others = data.players.filter { it.name !in group.members }
         val card = LayoutBounds(x, top, width, 44f + others.size.coerceAtLeast(1) * 34f)
         cardBox(card)
         sectionTitle(I18n.text("Invite players"), card.x + 20f, card.y + 15f)
@@ -597,6 +576,5 @@ internal class GroupPage(private val screen: MusicScreen) {
         NearbyClient.groupAction("create", name)
         nameText = ""
         editing = false
-        lastTyped = '\u0000'
     }
 }
