@@ -23,4 +23,10 @@ public class CommonProxy {
             ServerBootstrap.serverStarting(event);
         }
     }
+
+    public void serverStopping() {
+        if (FMLCommonHandler.instance().getSide().isServer()) {
+            ServerBootstrap.serverStopping();
+        }
+    }
 }

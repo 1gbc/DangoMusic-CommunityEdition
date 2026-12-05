@@ -20,4 +20,10 @@ object ServerBootstrap {
     fun serverStarting(event: FMLServerStartingEvent) {
         event.registerServerCommand(CommandDangoMusic())
     }
+
+    /** 关服前把还没落盘的听歌房改动写掉。 */
+    @JvmStatic
+    fun serverStopping() {
+        MusicGroups.flush()
+    }
 }

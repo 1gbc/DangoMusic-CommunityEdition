@@ -26,12 +26,19 @@ object ServerBootstrap {
 
     @JvmStatic
     @SubscribeEvent
-    fun stopped(event: ServerStoppedEvent) = NearbyServer.reset()
+    fun stopped(event: ServerStoppedEvent) {
+        // Room changes are written lazily; do not lose the last ones on shutdown.
+        MusicGroups.flush()
+        NearbyServer.reset()
+    }
 
     @JvmStatic
     @SubscribeEvent
     fun tick(event: TickEvent.ServerTickEvent) {
-        if (event.phase == TickEvent.Phase.END) NearbyServer.tick()
+        if (event.phase != TickEvent.Phase.END) return
+        NearbyServer.tick()
+        // Kept out of NearbyServer.tick(), which returns early while the feature is disabled.
+        MusicGroups.flushIfDue()
     }
 
     @JvmStatic
