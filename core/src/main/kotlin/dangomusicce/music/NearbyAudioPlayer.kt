@@ -193,7 +193,12 @@ object NearbyAudioPlayer {
 
     private fun load(gen: Int, host: RemoteHost, shared: SharedTrack) {
         if (gen != generation) return
-        val track = shared.toTrack()
+        // The track is remote-controlled; an unusable one must end as a normal failure, not as
+        // an exception that leaves this stream stuck in LOADING.
+        val track = shared.toTrackOrNull() ?: run {
+            fail(gen, "无法播放：不支持的曲目")
+            return
+        }
         val referer = NearbyMedia.referer(track.source)
 
         // L1: the listener's own account. This keeps the server and the host out of the path.

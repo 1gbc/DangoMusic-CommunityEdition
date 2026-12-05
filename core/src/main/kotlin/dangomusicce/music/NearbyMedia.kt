@@ -95,4 +95,21 @@ object NearbyMedia {
             host.endsWith(".kgstatic.com") ||
             host.endsWith(".kglink.com")
     }
+
+    /**
+     * Hosts a cover URL received from another player may point to: public image CDNs only.
+     *
+     * Unlike [isAllowedRelayHost] this never accepts an API origin (music.163.com and its
+     * subdomains), so a shared track cannot make the listener's client call an API endpoint.
+     */
+    fun isAllowedCoverHost(url: String): Boolean {
+        val uri = try { URI(url) } catch (_: Exception) { return false }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return false
+        if (uri.userInfo != null) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host.endsWith(".126.net") ||
+            host.endsWith(".gtimg.cn") ||
+            host.endsWith(".kgstatic.com")
+    }
 }

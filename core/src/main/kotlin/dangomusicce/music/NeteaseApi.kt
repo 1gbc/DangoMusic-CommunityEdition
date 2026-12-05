@@ -680,14 +680,26 @@ object NeteaseApi {
     }
 
     /** 下载（跟随重定向，包括 http↔https）；只对 music.163.com 带 cookie */
-    fun request(url: String, accept: String = "*/*", maxBytes: Int = 64 * 1024 * 1024): ByteArray? = try {
-        requestOnce(url, accept, maxBytes)
+    fun request(url: String, accept: String = "*/*", maxBytes: Int = 64 * 1024 * 1024): ByteArray? =
+        retryOnReset { requestOnce(url, accept, maxBytes) }
+
+    /**
+     * 不带任何账号信息的下载，封面这类公开图片用。
+     *
+     * 封面地址可能来自别的玩家（附近 / 房间里分享的曲目），所以不管地址落在哪个主机、
+     * 中途跳转到哪里，都不附带 cookie —— 否则对方可以让本机带着登录态去请求任意网易云接口。
+     */
+    fun requestPublic(url: String, accept: String = "*/*", maxBytes: Int = 16 * 1024 * 1024): ByteArray? =
+        retryOnReset { requestOnce(url, accept, maxBytes, credentials = false) }
+
+    private inline fun retryOnReset(attempt: () -> ByteArray?): ByteArray? = try {
+        attempt()
     } catch (e: java.net.SocketException) {
         // 网易云偶尔直接把连接断掉（Connection reset）：等一下再试一次，大多就好了
         if (!(e.message ?: "").contains("reset", ignoreCase = true)) throw e
         DangoLogger.warn("NetEase connection reset, retrying once")
         Thread.sleep(400)
-        requestOnce(url, accept, maxBytes)
+        attempt()
     }
 
     internal const val MAX_AUDIO_BYTES = 64 * 1024 * 1024
@@ -843,7 +855,9 @@ object NeteaseApi {
         }
     }
 
-    private fun requestOnce(url: String, accept: String, maxBytes: Int, audio: AudioTransfer? = null): ByteArray? {
+    private fun requestOnce(
+        url: String, accept: String, maxBytes: Int, audio: AudioTransfer? = null, credentials: Boolean = true,
+    ): ByteArray? {
         var current = url
         repeat(6) {
             audio?.check()
@@ -857,7 +871,7 @@ object NeteaseApi {
                 conn.setRequestProperty("User-Agent", UA)
                 conn.setRequestProperty("Accept", accept)
                 audio?.prepare(conn)
-                if (endpoint.protocol == "https" && endpoint.host.equals("music.163.com", ignoreCase = true)
+                if (credentials && endpoint.protocol == "https" && endpoint.host.equals("music.163.com", ignoreCase = true)
                     && endpoint.userInfo == null && (endpoint.port == -1 || endpoint.port == 443)
                 ) {
                     conn.setRequestProperty("Referer", "https://music.163.com/")
