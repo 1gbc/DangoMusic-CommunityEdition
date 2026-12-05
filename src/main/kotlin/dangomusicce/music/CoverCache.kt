@@ -155,7 +155,7 @@ object CoverCache {
                 // NetEase's resize parameter is not part of QQ image URLs.
                 val imageHost = java.net.URI(url).host.orEmpty()
                 val full = if ("?" !in url && (imageHost.endsWith(".126.net") || imageHost.endsWith(".163.com"))) "$url?param=200y200" else url
-                val bytes = NeteaseApi.request(full, "image/jpeg,image/png,image/*;q=0.8")
+                val bytes = NeteaseApi.requestPublic(full, "image/jpeg,image/png,image/*;q=0.8")
                 if (bytes == null) {
                     why = "download failed"
                 } else {
@@ -339,7 +339,7 @@ object CoverCache {
             var why = ""
             val full = sizedUrl(url, LARGE)
             try {
-                fun fetch(u: String) = NeteaseApi.request(u, "image/jpeg,image/png,image/*;q=0.8")
+                fun fetch(u: String) = NeteaseApi.requestPublic(u, "image/jpeg,image/png,image/*;q=0.8")
                 // 改过尺寸的地址取不到（比如 QQ 的个别专辑没有 500 的图）就退回原地址
                 var bytes = fetch(full)
                 var img = bytes?.let { ImageIO.read(ByteArrayInputStream(it)) }

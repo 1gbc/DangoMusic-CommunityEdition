@@ -1,8 +1,22 @@
 # 发行源码与 LGPL 解码库替换
 
-发行页的 `dangomusicgtnh-0.1.0-source-bundle.zip` 包含完整项目源码、构建/安装说明、五项随 JAR 打包的依赖源码、校验值与许可材料。它与 Mod JAR 在同一 Release 下免费提供，接收 JAR 的用户应同时能够下载此包；不要求另付费用。仓库若仍私有，这次 Release 仅向有权限者提供，不称为公开下载。将来向公众分发 JAR 时，也必须给公众等效源码下载。
+发行页的 `dangomusicce-<版本号>-source-bundle.zip` 包含完整项目源码、构建/安装说明、五项随 JAR 打包的依赖源码、校验值与许可材料。它与 Mod JAR 在同一 Release 下免费提供，接收 JAR 的用户应同时能够下载此包；不要求另付费用。向公众分发 JAR 时，也必须给公众等效源码下载。
 
-源码包不是玩家安装包。普通玩家只需 JAR，可选安装 Apple 组件。
+源码包不是玩家安装包。普通玩家只需 `dangomusicce-<版本号>.jar`；Windows 的 Apple Music 与 B 站助手组件已经内置在 JAR 里。
+
+## 生成发行附件
+
+正式版打好标签后，在 GitHub Actions 手动运行 **Stage release assets**，填入标签（例如 `0.6.8`）。它从该标签构建，生成 JAR、源码包和 `SHA256SUMS.txt`，校验后挂到一个**草稿** Release 上，说明取自 `CHANGELOG.md` 里对应版本的小节；确认无误后由维护者手动发布。已经发布的 Release 不会被改动。
+
+版本号和 mod id 只写在 `release_layout.py`、`build.gradle.kts` 和标签里，脚本里没有写死的版本。本地也可以直接运行（在项目根目录）：
+
+```text
+python tools/release/download_sources.py staging/dependency-sources
+python tools/release/package_release.py --revision <40 位提交> --version <版本号> --jar build/libs/dangomusicce-<版本号>.jar --dependency-sources staging/dependency-sources --output staging/assets
+python tools/release/verify_release.py staging/assets <版本号>
+```
+
+`download_sources.py` 里固定了五项依赖源码的版本和校验值。升级 JLayer、JOrbis、ZXing 时打包脚本会对照 `core/build.gradle.kts` 报错提醒；Kotlin 标准库和 annotations 的版本由构建插件决定，升级插件后需要手动核对这份清单。
 
 ## 修改和重新构建
 
@@ -30,8 +44,8 @@ Windows 使用 `gradlew.bat`。产物在 `build/libs/`；退出游戏，备份�
 
 ## Apple 组件
 
-组件源码在 `tools/apple-native-player`，适配器 JS 在 `tools/apple-web-bridge/extension`。本次组件使用 framework-dependent 发布，不捆绑 .NET 或完整 WebView2 Runtime。用户另装 .NET 8 Desktop Runtime x64 与 WebView2 Evergreen Runtime；包内保留微软 SDK LICENSE/NOTICE 及项目 GPL。
+组件源码在 `tools/apple-native-player`，适配器 JS 在 `tools/apple-web-bridge/extension`。组件使用 framework-dependent 发布并内置在 JAR 的 `assets/dangomusicce/apple-player/windows-x64.zip` 中，不捆绑 .NET 或完整 WebView2 Runtime。用户另装 .NET 8 Desktop Runtime x64 与 WebView2 Evergreen Runtime；包内保留微软 SDK LICENSE/NOTICE 及项目 GPL。打包和校验脚本会检查这个内置包确实是 framework-dependent 且带着许可文件。
 
 ## 验证边界
 
-源码重建、重定位检查和合成数据的解码器检查不代表在 GTNH 里完整听完歌曲。实际本次执行的结果见 `docs/RELEASE_0_1_0.md`，不把未进行的游戏内测试写成通过。
+源码重建、重定位检查和合成数据的解码器检查不代表在 GTNH 里完整听完歌曲。0.1.0 当时实际执行的结果见 `docs/RELEASE_0_1_0.md`，不把未进行的游戏内测试写成通过。

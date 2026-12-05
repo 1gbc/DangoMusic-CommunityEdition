@@ -1,4 +1,6 @@
-"""Verify final release checksums, nested archives, metadata and component list.
+"""Verify final release checksums, nested archives, metadata and the bundled helpers.
+
+Usage: verify_release.py <assets directory> <version>
 
 The secret rules are a bounded check, not a complete security audit. Only paths
 and rule names are reported; matching content is never printed.
@@ -10,6 +12,8 @@ from pathlib import Path
 import re
 import sys
 import zipfile
+
+import release_layout as layout
 
 RULES = {
     'private-key': rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
@@ -36,7 +40,13 @@ def inspect(data, name, depth=0):
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
     directory = Path(sys.argv[1])
+    version = layout.require_formal_version(sys.argv[2])
+    jar_name = layout.jar_name(version)
+    bundle_name = layout.source_bundle_name(version)
+    listed = []
     for row in (directory / 'SHA256SUMS.txt').read_text().splitlines():
         checksum, name = row.split('  ', 1)
         if Path(name).name != name:
@@ -44,23 +54,20 @@ def main():
         data = (directory / name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == checksum, name
         inspect(data, name)
+        listed.append(name)
         print('Verified checksum and archive scan:', name)
-    with zipfile.ZipFile(directory / 'dangomusicgtnh-0.1.0-source-bundle.zip') as archive:
-        prefix = 'DangoMusic-GTNH-0.1.0/'
+    if sorted(listed) != sorted([jar_name, bundle_name]):
+        raise ValueError('SHA256SUMS.txt must list exactly ' + jar_name + ' and ' + bundle_name)
+    layout.check_jar((directory / jar_name).read_bytes(), version)
+    with zipfile.ZipFile(directory / bundle_name) as archive:
+        prefix = layout.source_root(version)
         manifest = json.loads(archive.read(prefix + 'SOURCE_MANIFEST.json'))
+        assert manifest['version'] == version
         for source in manifest['dependencies']:
             data = archive.read(prefix + 'dependency-sources/' + source['file'])
             assert hashlib.sha256(data).hexdigest() == source['sha256']
-        assert 'version = "0.1.0"' in archive.read(prefix + 'build.gradle.kts').decode()
-    with zipfile.ZipFile(directory / 'dangomusicgtnh-apple-player-0.1.0-windows-x64.zip') as archive:
-        manifest = json.loads(archive.read('apple-player/COMPONENT_MANIFEST.json'))
-        expected = {'apple-player/' + row['file'] for row in manifest['files']}
-        expected.update(['apple-player/COMPONENT_MANIFEST.json', 'apple-player/README.txt'])
-        assert set(archive.namelist()) == expected
-        for row in manifest['files']:
-            assert hashlib.sha256(archive.read('apple-player/' + row['file'])).hexdigest() == row['sha256']
-        assert manifest['selfContained'] is False
-    print('Release source, dependency and component manifests verified')
+        assert layout.declares_version(archive.read(prefix + 'build.gradle.kts').decode('utf-8'), version)
+    print('Release JAR, source and dependency manifests verified for ' + version)
 
 
 if __name__ == '__main__':

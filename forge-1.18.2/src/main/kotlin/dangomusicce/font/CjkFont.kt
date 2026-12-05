@@ -34,7 +34,10 @@ object CjkFont {
     const val DISPLAY = 2
     const val LYRIC = 3
     const val SIDE = 4
-    private const val STYLES = CjkStyle.REQUEST_HUD_BOLD + 1
+    // Must cover every CjkStyle slot: the per-style arrays below are indexed by style.
+    private const val STYLES = CjkStyle.ISLAND_BOLD + 1
+    /** Fonts a slot keeps around while another font is active; the least recently used one is dropped. */
+    private const val MAX_PARKED = 8
 
     private fun baseOf(style: Int) = if (style == DISPLAY) 96f else 48f
     private const val PAGE = 1024
@@ -67,7 +70,19 @@ object CjkFont {
     private val frc = FontRenderContext(null, true, true)
     private val fontLists = AtomicReferenceArray<List<Font>>(STYLES)
 
-    private val glyphs = HashMap<Int, Glyph?>()
+    /** Glyphs already rasterized for each slot's current font (key = char code; null = cannot be drawn). */
+    private val glyphTables = Array(STYLES) { HashMap<Int, Glyph?>() }
+
+    /** A font that was swapped out of a slot: the font, its resolved fallback list and its glyphs. */
+    private class Parked(val font: Font?, val fonts: List<Font>?, val glyphs: HashMap<Int, Glyph?>)
+
+    /**
+     * Fonts currently swapped out of each customizable slot, by version key (null = default font).
+     * Wall lyrics, lyric rain, 3D lyrics and other players' lyrics share the LYRIC slot and switch
+     * fonts several times per frame; switching back reuses these glyphs instead of redrawing them.
+     */
+    private val parked = Array(STYLES) { LinkedHashMap<String?, Parked>() }
+
     private val pages = ArrayList<Int>()
     private val dirty = ArrayList<Boolean>()
     private var px = PAD
@@ -110,12 +125,13 @@ object CjkFont {
             return (preferred + fonts(if (bold) BOLD else PLAIN)).distinct()
         }
         if (hasCustomFont(style)) {
-            val bold = style == CjkStyle.MENU_BOLD || style == CjkStyle.REQUEST_HUD_BOLD
+            val bold = style == CjkStyle.MENU_BOLD || style == CjkStyle.REQUEST_HUD_BOLD ||
+                style == CjkStyle.ISLAND_BOLD
             val weight = if (bold) Font.BOLD else Font.PLAIN
             val custom = customFonts[style]?.let { listOf(it.deriveFont(weight, baseOf(style))) }.orEmpty()
             val fallback = when (style) {
-                CjkStyle.REQUEST_HUD -> CjkStyle.NOTO_SC
-                CjkStyle.REQUEST_HUD_BOLD -> CjkStyle.NOTO_SC_BOLD
+                CjkStyle.REQUEST_HUD, CjkStyle.ISLAND -> CjkStyle.NOTO_SC
+                CjkStyle.REQUEST_HUD_BOLD, CjkStyle.ISLAND_BOLD -> CjkStyle.NOTO_SC_BOLD
                 else -> if (style == SIDE || bold) BOLD else PLAIN
             }
             return custom + fonts(fallback)
@@ -179,14 +195,15 @@ object CjkFont {
     }
 
     fun glyph(c: Char, style: Int): Glyph? {
-        val key = c.code * STYLES + style
-        if (glyphs.containsKey(key)) return glyphs[key]
+        val table = glyphTables[style]
+        val key = c.code
+        if (table.containsKey(key)) return table[key]
         val g = try {
             render(c, style)
         } catch (_: Exception) {
             null
         }
-        glyphs[key] = g
+        table[key] = g
         return g
     }
 
@@ -194,16 +211,31 @@ object CjkFont {
     private val customKeys = arrayOfNulls<String>(STYLES)
 
     private fun hasCustomFont(style: Int) =
-        style == LYRIC || style == SIDE || style in CjkStyle.MENU..CjkStyle.REQUEST_HUD_BOLD
+        style == LYRIC || style == SIDE || style in CjkStyle.MENU..CjkStyle.ISLAND_BOLD
 
+    /**
+     * Switch a slot's font (null = default). [key] is the font's version tag and changes when
+     * the file is replaced. The glyphs of the font being swapped out are kept in [parked] and
+     * taken back when it returns, so only an unseen font (or a new version) is rasterized.
+     */
     fun setFont(style: Int, font: Font?, key: String?) {
         if (!hasCustomFont(style)) return
         val k = if (font == null) null else key
-        if (k == customKeys[style] && customFonts[style] === font) return
+        val oldKey = customKeys[style]
+        if (k == oldKey && customFonts[style] === font) return
+        val shelf = parked[style]
+        // Same tag with a different Font object means the font was reloaded: drop its old glyphs.
+        if (k != oldKey) shelf[oldKey] = Parked(customFonts[style], fontLists.get(style), glyphTables[style])
+        val back = shelf.remove(k)?.takeIf { it.font === font }
         customKeys[style] = k
         customFonts[style] = font
-        fontLists.set(style, null)
-        glyphs.keys.removeAll { it % STYLES == style }
+        fontLists.set(style, back?.fonts)
+        glyphTables[style] = back?.glyphs ?: HashMap()
+        while (shelf.size > MAX_PARKED) {
+            val eldest = shelf.keys.iterator()
+            eldest.next()
+            eldest.remove()
+        }
     }
 
     fun width(s: String, size: Float, style: Int): Float {

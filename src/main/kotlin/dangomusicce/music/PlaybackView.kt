@@ -53,7 +53,7 @@ object PlaybackView {
         }
         val host = NearbyClient.activeHost()
         if (host != null && NearbyAudioPlayer.state != NearbyAudioPlayer.State.IDLE) {
-            val track = host.track?.toTrack()
+            val track = host.track?.toTrackOrNull()
             val prefix = I18n.text(if (host.inGroup) "Group" else "Nearby")
             return Snapshot(
                 remote = true,

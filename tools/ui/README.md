@@ -54,3 +54,22 @@ corner function and coverage rule; ordinary images keep radius zero and their
 original alpha. Local GPU comparisons at four radii differed by at most one
 8-bit alpha level. Volume checks cover the classic anchor, percentage-left
 layout, whole-group hover, clicking the number, and horizontal dragging.
+
+## Glyph cache
+
+Several lyric renderers share one font slot and may ask for different fonts within a
+frame. `CjkFont` keeps the glyphs of each font it has seen for a slot, so switching back
+costs nothing. `CjkFontCacheCheck` exercises this on a real OpenGL context without the
+game: glyph reuse across switches, a reloaded font starting over, the bound on parked
+fonts, and drawing after the atlas fills up and resets.
+
+It needs the compiled classes, LWJGL 2 and its natives (a first `./gradlew runClient`
+unpacks them under `run/natives/lwjgl2`), and Java 8:
+
+```powershell
+javac -encoding UTF-8 -cp "<classes>;<lwjgl>;<lwjgl_util>;<kotlin-stdlib>;<log4j-api>;<log4j-core>" -d build/ui-check tools/ui/CjkFontCacheCheck.java
+java "-Dorg.lwjgl.librarypath=run/natives/lwjgl2" -cp "<same classpath>;build/ui-check" CjkFontCacheCheck
+```
+
+`<classes>` is `build/classes/kotlin/main;build/classes/java/main;core/build/classes/kotlin/main`.
+This checks the cache and that pixels are drawn; it does not judge how the text looks in game.

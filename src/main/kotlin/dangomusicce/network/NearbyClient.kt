@@ -476,7 +476,11 @@ object NearbyClient {
                     val data = NetworkBootstrap.gson.fromJson(json, NearbyUpdate::class.java) ?: return
                     val now = System.currentTimeMillis()
                     val previousInvites = groupUi?.invites?.map { it.groupId + "|" + it.from }.orEmpty()
-                    hosts = data.hosts.map { it.copy(receivedAtMs = now) }
+                    // 曲目是别的玩家填的：平台不认识或字段不合法的主机直接丢掉，不让它走到播放和界面
+                    hosts = data.hosts.mapNotNull { host ->
+                        val track = host.track?.sanitizedOrNull() ?: return@mapNotNull null
+                        host.copy(track = track, receivedAtMs = now)
+                    }
                     group = data.group
                     groupUi = data.groupUi
                     val joined = data.groupUi?.groupsJoined.orEmpty()

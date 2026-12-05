@@ -67,15 +67,30 @@ class ConfigManager(
     /** 第一次运行（没有配置文件）：所有功能默认打开 */
     private var fresh = false
 
+    /**
+     * 这次启动没能安全地读到原配置（读不出来，或者坏文件没备份成）：整个会话都不回写，
+     * 不然 2 秒后的自动保存会用默认值把用户原来的设置盖掉。
+     */
+    @Volatile private var writeBlocked = false
+
     fun load() {
         importedPlayerKeys = emptyMap()
-        if (!Files.exists(file)) {
+        // notExists 只在“确定没有”时为真；被占用、没权限这类状态不明的情况走下面的读取失败分支
+        if (Files.notExists(file)) {
             fresh = true
             DangoLogger.info("No config found, using defaults: {}", file.toString())
             return
         }
+        val text = try {
+            String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+        } catch (e: Exception) {
+            // 读不到不等于文件坏了（被别的程序占用、权限、磁盘抖动）：这次用默认值，文件原样留着
+            DangoLogger.error("Config could not be read; using defaults for this session and leaving the file untouched. {}", e)
+            writeBlocked = true
+            fresh = true
+            return
+        }
         try {
-            val text = String(Files.readAllBytes(file), StandardCharsets.UTF_8)
             val root = JsonParser().parse(text).asJsonObject
             val enabledMap = mutableMapOf<Module, Boolean>()
 
@@ -111,10 +126,17 @@ class ConfigManager(
             }?.toMap().orEmpty()
             DangoLogger.info("Config loaded: {}", file.toString())
         } catch (e: Exception) {
-            DangoLogger.error("Config load failed, backing up and using defaults. {}", e)
-            runCatching {
-                val backup = file.resolveSibling(file.fileName.toString() + ".corrupt")
+            DangoLogger.error("Config is not valid, backing it up and using defaults. {}", e)
+            // 带时间戳：再坏一次不会把上一份备份盖掉
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(java.util.Date())
+            val backup = file.resolveSibling(file.fileName.toString() + ".corrupt-" + stamp)
+            try {
                 Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING)
+                DangoLogger.warn("Previous config kept as {}", backup.toString())
+            } catch (copyError: Exception) {
+                // 备份没成就不能回写，否则原文件里还能人工救回的内容就没了
+                DangoLogger.error("Config backup failed; the file is left untouched for this session. {}", copyError)
+                writeBlocked = true
             }
             pendingEnabled = null
             fresh = true
@@ -164,7 +186,7 @@ class ConfigManager(
     }
 
     fun saveIfChanged(sync: Boolean = false) {
-        if (!ready) return
+        if (!ready || writeBlocked) return
         val text = try {
             gson.toJson(settingsSnapshot())
         } catch (e: Exception) {
@@ -180,7 +202,7 @@ class ConfigManager(
     }
 
     private fun writeConfig(text: String) = synchronized(writeLock) {
-        if (text == lastSaved) return
+        if (writeBlocked || text == lastSaved) return
         val tmp = file.resolveSibling(file.fileName.toString() + ".tmp")
         try {
             Files.createDirectories(file.parent)

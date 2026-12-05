@@ -585,21 +585,9 @@ object NearbyServer {
     }
 
     private fun sanitize(now: NowPlayingState): NowPlayingState {
-        val track = now.track?.let {
-            it.copy(
-                source = it.source.take(16),
-                nativeId = it.nativeId.take(128),
-                name = it.name.take(NearbyProtocol.MAX_TRACK_NAME),
-                artists = it.artists.take(NearbyProtocol.MAX_ARTISTS).map { artist -> artist.take(120) },
-                durationMs = it.durationMs.coerceIn(0L, 24L * 60L * 60L * 1000L),
-                coverUrl = it.coverUrl.take(NearbyProtocol.MAX_URL)
-                    .takeIf { url -> NearbyMedia.isAllowedRelayHost(url, false) }.orEmpty(),
-                albumId = it.albumId.take(128),
-                mediaId = it.mediaId.take(128),
-                albumAudioId = it.albumAudioId.take(128),
-                albumName = it.albumName?.take(NearbyProtocol.MAX_TRACK_NAME),
-            )
-        }
+        // An unknown platform or a malformed field means "not playing": forwarding it would
+        // crash the listeners that try to turn it back into a track.
+        val track = now.track?.sanitizedOrNull()
         val url = now.url?.takeIf {
             it.isNotBlank() && it.length <= NearbyProtocol.MAX_URL &&
                 NearbyMedia.isAllowedRelayHost(it, ServerConfig.relayAllowLocal)

@@ -8,7 +8,10 @@ import net.minecraft.entity.player.EntityPlayerMP
 object ServerEvents {
     @SubscribeEvent
     fun onServerTick(event: TickEvent.ServerTickEvent) {
-        if (event.phase == TickEvent.Phase.END) NearbyServer.tick()
+        if (event.phase != TickEvent.Phase.END) return
+        NearbyServer.tick()
+        // 听歌房的改动攒着写：不放进 NearbyServer.tick()，那边在功能关闭时会提前返回
+        MusicGroups.flushIfDue()
     }
 
     @SubscribeEvent

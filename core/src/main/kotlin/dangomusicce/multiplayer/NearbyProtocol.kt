@@ -71,7 +71,7 @@ data class SharedTrack(
             name = name.take(NearbyProtocol.MAX_TRACK_NAME),
             artists = artists.take(NearbyProtocol.MAX_ARTISTS).map { it.take(120) },
             durationMs = durationMs.coerceIn(0L, 24L * 60L * 60L * 1000L),
-            coverUrl = coverUrl.take(NearbyProtocol.MAX_URL).takeIf { NearbyMedia.isAllowedRelayHost(it, false) }.orEmpty(),
+            coverUrl = coverUrl.take(NearbyProtocol.MAX_URL).takeIf { NearbyMedia.isAllowedCoverHost(it) }.orEmpty(),
             source = src,
             nativeId = nativeId,
             mediaId = mediaId.ifEmpty { nativeId },
@@ -82,6 +82,41 @@ data class SharedTrack(
         track.albumAudioId = albumAudioId
         track.albumName = albumName.orEmpty().take(NearbyProtocol.MAX_TRACK_NAME)
         return track
+    }
+
+    /**
+     * [toTrack] for tracks that came from another player: null instead of an exception when the
+     * platform is unknown or a field is malformed. Render and loader code must use this one.
+     */
+    fun toTrackOrNull(): NeteaseTrack? = try {
+        toTrack()
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /**
+     * Bounds every field of a track received from the network. Null when the track cannot be
+     * used: an unknown platform, or JSON nulls in fields the rest of the code treats as non-null
+     * (Gson writes those straight into the object, bypassing Kotlin's null checks).
+     */
+    fun sanitizedOrNull(): SharedTrack? = try {
+        if (MusicSource.values().none { it.key == source }) {
+            null
+        } else {
+            copy(
+                nativeId = nativeId.take(128),
+                name = name.take(NearbyProtocol.MAX_TRACK_NAME),
+                artists = artists.take(NearbyProtocol.MAX_ARTISTS).map { it.take(120) },
+                durationMs = durationMs.coerceIn(0L, 24L * 60L * 60L * 1000L),
+                coverUrl = coverUrl.take(NearbyProtocol.MAX_URL).takeIf { NearbyMedia.isAllowedCoverHost(it) }.orEmpty(),
+                albumId = albumId.take(128),
+                mediaId = mediaId.take(128),
+                albumAudioId = albumAudioId.take(128),
+                albumName = albumName?.take(NearbyProtocol.MAX_TRACK_NAME),
+            )
+        }
+    } catch (_: RuntimeException) {
+        null
     }
 
     companion object {
