@@ -42,8 +42,10 @@ object CjkFont {
     const val LYRIC = 3
     /** 驾驶舱歌词：先用玩家给驾驶舱选的字体，没有的字退回粗体 */
     const val SIDE = 4
-    /** 样式槽位数（字形缓存的键 = 字符 × STYLES + 样式） */
+    /** 样式槽位数（每个槽位有自己的字形表） */
     private const val STYLES = CjkStyle.ISLAND_BOLD + 1
+    /** 一个槽位最多记住多少套暂时没在用的字体（超过就丢掉最久没用的那套） */
+    private const val MAX_PARKED = 8
 
     /** 字形贴图里的字号（像素），屏幕上按需缩放 */
     private fun baseOf(style: Int) = if (style == DISPLAY) 96f else 48f
@@ -74,7 +76,19 @@ object CjkFont {
     private val frc = FontRenderContext(null, true, true)
     private val fontLists = AtomicReferenceArray<List<Font>>(STYLES)
 
-    private val glyphs = HashMap<Int, Glyph?>()
+    /** 每个槽位当前字体下已经画好的字形（键 = 字符码；null = 这个字画不出来） */
+    private val glyphTables = Array(STYLES) { HashMap<Int, Glyph?>() }
+
+    /** 槽位里换下来的一套字体：字体对象、解析好的字体列表、已经画好的字形 */
+    private class Parked(val font: Font?, val fonts: List<Font>?, val glyphs: HashMap<Int, Glyph?>)
+
+    /**
+     * 每个可换字体的槽位里暂时没在用的字体，按版本标记存（默认字体的标记是 null）。
+     * 墙面歌词、歌词雨、3D 歌词和别的玩家的歌词共用 LYRIC 槽位，一帧里会来回换几种字体；
+     * 换回来时直接取回这里存的字形，不用每帧重画、重传贴图。
+     */
+    private val parked = Array(STYLES) { LinkedHashMap<String?, Parked>() }
+
     private val pages = ArrayList<Int>()
     private val dirty = ArrayList<Boolean>()
     private var px = PAD
@@ -183,14 +197,16 @@ object CjkFont {
     }
 
     fun glyph(c: Char, style: Int): Glyph? {
-        val key = c.code * STYLES + style
-        if (glyphs.containsKey(key)) return glyphs[key]
+        val table = glyphTables[style]
+        val key = c.code
+        if (table.containsKey(key)) return table[key]
         val g = try {
             render(c, style)
         } catch (_: Exception) {
             null
         }
-        glyphs[key] = g
+        // render 可能触发图集重置：字形表是原地清空的，这里拿到的还是同一张表
+        table[key] = g
         return g
     }
 
@@ -202,16 +218,27 @@ object CjkFont {
 
     /**
      * 换歌词或菜单槽位的字体（null = 默认）。[key] 是字体的版本标记（同一个文件被替换后会变）：
-     * 和上次一样就什么都不做，变了就把这个槽位的字形重新画（热重载；贴图页里旧的字形留着，不影响）
+     * 和上次一样就什么都不做；换成别的字体时把现在这套字形收进 [parked]，换回来再取出，
+     * 只有没见过的字体（或文件被替换后的新版本）才重新画（热重载；贴图页里旧的字形留着，不影响）
      */
     fun setFont(style: Int, font: Font?, key: String?) {
         if (!hasCustomFont(style)) return
         val k = if (font == null) null else key
-        if (k == customKeys[style] && customFonts[style] === font) return
+        val oldKey = customKeys[style]
+        if (k == oldKey && customFonts[style] === font) return
+        val shelf = parked[style]
+        // 标记没变但字体对象换了 = 同一个字体被重新加载，旧字形不留
+        if (k != oldKey) shelf[oldKey] = Parked(customFonts[style], fontLists.get(style), glyphTables[style])
+        val back = shelf.remove(k)?.takeIf { it.font === font }
         customKeys[style] = k
         customFonts[style] = font
-        fontLists.set(style, null)
-        glyphs.keys.removeAll { it % STYLES == style }
+        fontLists.set(style, back?.fonts)
+        glyphTables[style] = back?.glyphs ?: HashMap()
+        while (shelf.size > MAX_PARKED) {
+            val eldest = shelf.keys.iterator()
+            eldest.next()
+            eldest.remove()
+        }
     }
 
     fun width(s: String, size: Float, style: Int): Float {
@@ -292,7 +319,10 @@ object CjkFont {
         }
         pages.clear()
         dirty.clear()
-        glyphs.clear()
+        // 原地清空：glyph() 手里可能正拿着其中一张表
+        for (table in glyphTables) table.clear()
+        // 收起来的字形指向的贴图页也没了；字体列表重新解析很便宜，整套丢掉
+        for (shelf in parked) shelf.clear()
         px = PAD
         py = PAD
         rowH = 0
