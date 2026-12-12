@@ -2,25 +2,43 @@
 def source = new File(project(':core').projectDir.parentFile, 'opengl/src/main')
 kotlin.sourceSets.main.kotlin.srcDir(new File(source, 'kotlin'))
 
-// Resolve only the shared GLSL headers at build time. The game receives plain GLSL.
+// Angelica upgrades GLSL 120 to a core profile before the driver expands macros.
+// Expose gl_Vertex, gl_FragColor, texture2D, etc. in the body so it can rewrite them.
 def shaders = new File(source, 'shaders')
 def glsl = providers.gradleProperty('glslVersion').getOrElse('120')
+def aliases = [:]
 def headers = [
     '#include "vertex.glsl"': new File(shaders, "$glsl/vertex.glsl"),
     '#include "fragment.glsl"': new File(shaders, "$glsl/fragment.glsl"),
     '#include "corners.glsl"': new File(shaders, 'corners.glsl')
-]
+].collectEntries { marker, file ->
+    def text = file.getText('UTF-8')
+    if (glsl == '120') {
+        text = text.replaceAll(/(?m)^#define[ \t]+(DM_\w+)[ \t]+(.+)$/) { _, name, value ->
+            aliases[name] = value
+            ''
+        }
+    }
+    [(marker): text.trim()]
+}
 tasks.named('processResources') {
     inputs.property 'glslVersion', glsl
-    inputs.files(headers.values()).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property 'shaderHeaders', headers
+    inputs.property 'shaderAliases', aliases
     filteringCharset = 'UTF-8'
     from(shaders) {
         into 'assets/dangomusicce/shaders'
         include '**/*.vert', '**/*.frag'
         filter { String line ->
-            if (!line.startsWith('#include ')) return line
-            if (!headers.containsKey(line)) throw new GradleException("Unknown shader include: $line")
-            headers[line].getText('UTF-8').trim()
+            if (line.startsWith('#include ')) {
+                if (!headers.containsKey(line)) throw new GradleException("Unknown shader include: $line")
+                line = headers[line]
+            }
+            if (glsl != '120') return line
+            line.replaceAll(/\bDM_\w+\b/) { name ->
+                if (!aliases.containsKey(name)) throw new GradleException("Unknown GLSL 120 alias: $name")
+                aliases[name]
+            }
         }
     }
 }

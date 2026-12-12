@@ -52,6 +52,7 @@ PowerShell 入口根据版本选用对应的 Wrapper。可以传 `-JavaHome`、`
 
 - 给歌词增加一个布局选项时，在 `common` 的 `LyricsModule`、对应设置页和布局测试中修改。文本翻译共用 `core/src/main/resources/assets/dangomusicce/lang/zh_cn.tsv`。需要圆角时沿用连续圆角绘制，与音源专属布局分开。
 - 调整玻璃或封面效果时，只改 `opengl/src/main/shaders/` 中对应的程序。`gradle/opengl.gradle` 组装共用圆角函数和 GLSL 120 或 150 的输入输出声明。需要新参数时修改 `opengl/src/main/kotlin/` 源码中的绑定。
+  GTNH 的 Angelica 会在显卡展开宏之前把 GLSL 120 转为核心模式。构建器会提前展开 120 头文件中的 `DM_*`，让转换器直接识别 `gl_Vertex`、`gl_MultiTexCoord0` 和 `gl_FragColor` 等内置变量。修改着色器后需检查成品，并在开启 Angelica 核心模式时确认日志出现 `GTNH glass renderer initialized`。
 - 新增播放器快捷键时，先改 `core` 的 `PlayerAction` 及两个 `.lang` 文件。现代构建器从同一份文本生成原版需要的 JSON。原版键码、修饰键转换由输入适配器完成。
 - 新增听歌房操作时，在 `core` 的 `NearbyProtocol` 定义数据，在 `common` 的 `NearbyClient`、`NearbyServer` 处理状态和权限。服务端通过 `NearbyServerBridge` 获得玩家快照并发出消息。配置选项共用 `ServerSettings.kt`。新增业务消息沿用已有封包时无需改加载器的注册代码。改变不兼容的线协议前须处理版本协商。
 - 若需要新的游戏能力，先扩展 `Platform`、`Gfx` 或 `WorldView` 的窄接口。在适配器中把实体、摄像机或渲染矩阵转换成公共值。公共逻辑不能通过反射绕过接口读取 Minecraft 类。

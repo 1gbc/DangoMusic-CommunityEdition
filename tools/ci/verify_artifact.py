@@ -89,6 +89,9 @@ def check_shaders(jar, target):
         text = jar.read(name).decode("utf-8").replace("\r\n", "\n")
         if not text.startswith(f"#version {version}\n") or "#include" in text:
             raise ValueError(f"Wrong GLSL version or unresolved header in {name}")
+        # Angelica rewrites the shader body for a core profile before the driver expands macros.
+        if version == "120" and re.search(r"\bDM_\w+|^\s*#\s*define\b.*\b(?:gl_\w+|texture2D|varying)\b", text, re.M):
+            raise ValueError(f"Expand GLSL 120 aliases before Angelica transforms {name}")
         if name.endswith(("/shape.frag", "/glass.frag", "/image.frag")) and corners not in text:
             raise ValueError(f"Shared continuous corners missing in {name}")
 
