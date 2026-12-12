@@ -1,17 +1,14 @@
-
-import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
-
 plugins {
     kotlin("jvm")
     id("com.gtnewhorizons.gtnhconvention")
 }
 
-version = "0.6.8"
+version = "0.6.9-dev.1"
 // Keep the generated Forge version tag in sync with the JAR version.
 extra["modVersion"] = version.toString()
 
 dependencies {
-    "shadowCompile"(project(":core"))
+    "shadowCompile"(project(":common"))
 }
 
 configurations.named("shadowCompile") {
@@ -21,91 +18,15 @@ configurations.named("shadowCompile") {
     }
 }
 
-val applePlayerPublishDir = layout.buildDirectory.dir("apple-player/publish")
-val applePlayerProject = "tools/apple-native-player/AppleNativePlayer.csproj"
-val applePlayerFiles = listOf(
-    "DangoApplePlayer.exe",
-    "DangoApplePlayer.dll",
-    "DangoApplePlayer.deps.json",
-    "DangoApplePlayer.runtimeconfig.json",
-    "Microsoft.Web.WebView2.Core.dll",
-    "Microsoft.Web.WebView2.WinForms.dll",
-    "WebView2Loader.dll",
-    "runtimes/win-x64/native/WebView2Loader.dll"
-)
+apply(from = "gradle/opengl.gradle")
+apply(from = "gradle/helpers.gradle")
+apply(from = "gradle/regressions.gradle")
+apply(from = "gradle/shading.gradle")
 
-val publishApplePlayer by tasks.registering(Exec::class) {
-    inputs.files(fileTree("tools/apple-native-player") { include("*.cs", "*.csproj") })
-    inputs.file("tools/apple-web-bridge/extension/adapter.js")
-    outputs.dir(applePlayerPublishDir)
-    commandLine(
-        providers.gradleProperty("dotnetExecutable").getOrElse("dotnet"),
-        "publish", applePlayerProject, "-c", "Release", "-r", "win-x64",
-        "--self-contained", "false", "-p:EnableWindowsTargeting=true",
-        "-o", applePlayerPublishDir.get().asFile.absolutePath
-    )
-}
-
-val bundleApplePlayer by tasks.registering(Zip::class) {
-    dependsOn(publishApplePlayer)
-    archiveFileName.set("windows-x64.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("apple-player/bundle"))
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    from(applePlayerPublishDir) { include(applePlayerFiles) }
-    into("licenses") {
-        from("LICENSE") { rename { "DangoMusic-GPL-3.0.txt" } }
-        from("third-party/webview2") {
-            include("LICENSE.txt", "NOTICE.txt")
-            rename { "WebView2-SDK-$it" }
-        }
-    }
-    doFirst {
-        for (name in applePlayerFiles) {
-            check(applePlayerPublishDir.get().file(name).asFile.isFile) { "Missing Apple player build output: $name" }
-        }
-    }
-}
-
-val bilibiliHelperDir = layout.buildDirectory.dir("bilibili-live/publish")
-val bilibiliHelperProject = "tools/bilibili-live-helper/BilibiliLiveHelper.csproj"
-val bilibiliHelperFiles = listOf(
-    "BilibiliLiveHelper.exe", "BilibiliLiveHelper.dll",
-    "BilibiliLiveHelper.deps.json", "BilibiliLiveHelper.runtimeconfig.json",
-)
-val publishBilibiliHelper = tasks.register<Exec>("publishBilibiliHelper") {
-    inputs.files(fileTree("tools/bilibili-live-helper") { include("*.csproj", "*.cs") })
-    outputs.dir(bilibiliHelperDir)
-    commandLine(
-        providers.gradleProperty("dotnetExecutable").getOrElse("dotnet"),
-        "publish", bilibiliHelperProject, "-c", "Release", "-r", "win-x64", "--self-contained", "false",
-        "-o", bilibiliHelperDir.get().asFile.absolutePath,
-    )
-}
-val bundleBilibiliHelper = tasks.register<Zip>("bundleBilibiliHelper") {
-    dependsOn(publishBilibiliHelper)
-    archiveFileName.set("windows-x64.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("bilibili-live/bundle"))
-    isPreserveFileTimestamps = false
-    isReproducibleFileOrder = true
-    from(bilibiliHelperDir) { include(bilibiliHelperFiles) }
-    doFirst {
-        for (name in bilibiliHelperFiles) {
-            check(bilibiliHelperDir.get().file(name).asFile.isFile) { "Missing Bilibili live helper output: $name" }
-        }
-    }
-}
-
-tasks.processResources {
-    from(bundleApplePlayer) { into("assets/dangomusicce/apple-player") }
-    from(bundleBilibiliHelper) { into("assets/dangomusicce/bilibili-live") }
-}
-
-tasks.named<ShadowJar>("shadowJar") {
-    relocate("kotlin", "dangomusicce.shadow.kotlin")
-    relocate("org.jetbrains.annotations", "dangomusicce.shadow.annotations")
-    relocate("javazoom", "dangomusicce.shadow.javazoom")
-    relocate("com.jcraft", "dangomusicce.shadow.jcraft")
-    relocate("com.google.zxing", "dangomusicce.shadow.zxing")
-    exclude("module-info.class", "META-INF/versions/**", "META-INF/*.kotlin_module")
+tasks.named<Jar>("sourcesJar") {
+    dependsOn(":common:generateVersion")
+    from("core/src/main/java", "core/src/main/kotlin", "core/src/main/resources")
+    from("common/src/main/kotlin", "common/src/main/resources")
+    from("opengl/src/main/shaders") { into("shaders") }
+    from(layout.buildDirectory.dir("common/generated/sources/version"))
 }

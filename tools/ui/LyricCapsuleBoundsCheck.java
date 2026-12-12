@@ -14,7 +14,7 @@ public final class LyricCapsuleBoundsCheck {
         Class<?> type = Class.forName("dangomusicce.musicui.IslandPlayerCard$Layout");
         Constructor<?> make = type.getDeclaredConstructor(LayoutBounds.class, float.class, float.class);
         make.setAccessible(true);
-        Method hit = type.getDeclaredMethod("controlAt", float.class, float.class, boolean.class);
+        Method hit = type.getDeclaredMethod("controlAt", float.class, float.class, boolean.class, boolean.class);
         hit.setAccessible(true);
         Object compact = make.newInstance(new LayoutBounds(20, 15, 218, 34), 0f, 500f);
         Object full = make.newInstance(new LayoutBounds(20, 15, fullWidth, fullHeight), 1f, 500f);
@@ -26,7 +26,7 @@ public final class LyricCapsuleBoundsCheck {
             "lyric moves continuously near the top");
         check(bounds(type, full, "Cover").getWidth() == 76f, "expanded artwork fills the left column");
         LayoutBounds compactProgress = bounds(type, compact, "Progress");
-        check(hit.invoke(compact, compactProgress.getX() + 2f, compactProgress.getY(), false) == null, "compact mode has no controls");
+        check(hit.invoke(compact, compactProgress.getX() + 2f, compactProgress.getY(), false, false) == null, "compact mode has no controls");
         LayoutBounds fullProgress = bounds(type, full, "Progress");
         check(bounds(type, compact, "Lyrics").getHeight() >= 18f, "compact lyrics leave room for CJK ascenders, descenders and shadow");
         check(bounds(type, compact, "Lyrics").getBottom() < compactProgress.getY(), "compact track clears the lyric");
@@ -55,17 +55,21 @@ public final class LyricCapsuleBoundsCheck {
         check(Math.abs((firstButton.getX() + lastButton.getRight()) / 2f -
             (fullProgress.getX() + fullProgress.getRight()) / 2f) < 0.01f,
             "expanded buttons share the progress track center");
-        check("PROGRESS".equals(hit.invoke(full, fullProgress.getX() + 2f, fullProgress.getY(), false).toString()), "full progress can be dragged");
+        check("PROGRESS".equals(hit.invoke(full, fullProgress.getX() + 2f, fullProgress.getY(), false, false).toString()), "full progress can be dragged");
         check(elapsed.getBottom() <= firstButton.getY() && firstButton.getBottom() < 15f + fullHeight,
             "timestamps and controls fit on separate rows");
-        check(hit.invoke(full, firstButton.getX() + 2f, firstButton.getY() + 1f, false) == controls[0],
+        check(hit.invoke(full, firstButton.getX() + 2f, firstButton.getY() + 1f, false, false) == controls[0],
             "the seek hit region leaves the button row clickable");
         check(bounds(type, full, "Popup").getY() >= 109f, "top-docked popup opens below");
         check(bounds(type, low, "Popup").getBottom() <= 400f, "bottom-docked popup opens above");
         LayoutBounds slider = bounds(type, full, "VolumeTrack");
-        check("VOLUME_SLIDER".equals(hit.invoke(full, slider.getX() + 2f, slider.getY(), true).toString()), "volume slider hit matches track");
+        check("VOLUME_SLIDER".equals(hit.invoke(full, slider.getX() + 2f, slider.getY(), true, false).toString()), "volume slider hit matches track");
         LayoutBounds lock = bounds(type, full, "Lock");
-        check("LOCK".equals(hit.invoke(full, lock.getX() + 2f, lock.getY() + 2f, false).toString()), "lock is distinct from controls");
+        check("LOCK".equals(hit.invoke(full, lock.getX() + 2f, lock.getY() + 2f, false, false).toString()), "lock is distinct from controls");
+        LayoutBounds heart = bounds(type, full, "Heart");
+        float hx = heart.getX() + 1f, hy = heart.getY() + 1f;
+        check("HEART".equals(hit.invoke(full, hx, hy, false, true).toString()), "visible heart handles clicks");
+        check(hit.invoke(full, hx, hy, false, false) == null, "hidden heart cannot steal clicks");
         System.out.println("Lyric capsule layout and hit tests passed.");
     }
     private static void checkLeadIn() throws Exception {

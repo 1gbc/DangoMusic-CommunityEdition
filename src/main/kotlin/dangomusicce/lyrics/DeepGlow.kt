@@ -1,11 +1,12 @@
 package dangomusicce.lyrics
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoLogger
 import dangomusicce.gfx.GlowPass
-import dangomusicce.legacy.mc
 import dangomusicce.utils.render.GlCaps
 
 import net.minecraft.client.renderer.OpenGlHelper
+import dangomusicce.shader.LyricProgram
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
@@ -33,67 +34,6 @@ class DeepGlow : GlowPass {
 
     private companion object {
         const val LEVELS = 7
-
-        const val VERT = """
-#version 120
-void main() {
-    gl_TexCoord[0] = gl_MultiTexCoord0;
-    gl_Position = gl_Vertex;
-}
-"""
-
-        // 缩小：中心 + 四个角（双重 Kawase 下采样），顺便做一次模糊
-        const val DOWN = """
-#version 120
-uniform sampler2D tex;
-uniform vec2 texel;
-void main() {
-    vec2 uv = gl_TexCoord[0].xy;
-    vec4 c = texture2D(tex, uv) * 4.0;
-    c += texture2D(tex, uv - texel);
-    c += texture2D(tex, uv + texel);
-    c += texture2D(tex, uv + vec2(texel.x, -texel.y));
-    c += texture2D(tex, uv + vec2(-texel.x, texel.y));
-    gl_FragColor = c / 8.0;
-}
-"""
-
-        // 放大：8 点帐篷滤波，乘上"扩散"系数后叠加到上一级
-        const val UP = """
-#version 120
-uniform sampler2D tex;
-uniform vec2 texel;
-uniform float intensity;
-void main() {
-    vec2 uv = gl_TexCoord[0].xy;
-    vec4 s = texture2D(tex, uv + vec2(-2.0 * texel.x, 0.0));
-    s += texture2D(tex, uv + vec2(2.0 * texel.x, 0.0));
-    s += texture2D(tex, uv + vec2(0.0, -2.0 * texel.y));
-    s += texture2D(tex, uv + vec2(0.0, 2.0 * texel.y));
-    s += texture2D(tex, uv + vec2(-texel.x, texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(texel.x, texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(texel.x, -texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(-texel.x, -texel.y)) * 2.0;
-    gl_FragColor = s / 12.0 * intensity;
-}
-"""
-
-        // 合成：指数色调映射（亮处趋向白色），加一点抖动避免色带
-        const val COMPOSITE = """
-#version 120
-uniform sampler2D tex;
-uniform vec3 tint;
-uniform float exposure;
-float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
-void main() {
-    vec4 g = texture2D(tex, gl_TexCoord[0].xy);
-    vec3 energy = g.rgb * tint * exposure;
-    vec3 c = vec3(1.0) - exp(-energy);
-    // 按概率进位到 1/255 的整数倍：光晕最外圈以细颗粒慢慢淡出，不会在暗处露出一条边
-    c = floor(c * 255.0 + rand(gl_FragCoord.xy)) / 255.0;
-    gl_FragColor = vec4(c, 1.0);
-}
-"""
     }
 
     private var progDown = 0
@@ -129,40 +69,6 @@ void main() {
 
     // ---------------------------------------------------------------- 初始化
 
-    private fun compile(type: Int, src: String): Int {
-        val id = GL20.glCreateShader(type)
-        // LWJGL 2 的字符串重载会截掉中文字符的高字节，“一”会变成 NUL，让驱动提前读到源码末尾。
-        // 其余着色器也走字节缓冲；这里明确用 UTF-8，保留中文注释且不引入中途终止符。
-        val bytes = src.toByteArray(Charsets.UTF_8)
-        val source = BufferUtils.createByteBuffer(bytes.size)
-        source.put(bytes).flip()
-        GL20.glShaderSource(id, source)
-        GL20.glCompileShader(id)
-        if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            val log = GL20.glGetShaderInfoLog(id, 4096)
-            GL20.glDeleteShader(id)
-            error("DeepGlow shader compile failed: $log")
-        }
-        return id
-    }
-
-    private fun program(frag: String): Int {
-        val vs = compile(GL20.GL_VERTEX_SHADER, VERT)
-        val fs = compile(GL20.GL_FRAGMENT_SHADER, frag)
-        val p = GL20.glCreateProgram()
-        GL20.glAttachShader(p, vs)
-        GL20.glAttachShader(p, fs)
-        GL20.glLinkProgram(p)
-        GL20.glDeleteShader(vs)
-        GL20.glDeleteShader(fs)
-        if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-            val log = GL20.glGetProgramInfoLog(p, 4096)
-            GL20.glDeleteProgram(p)
-            error("DeepGlow shader link failed: $log")
-        }
-        return p
-    }
-
     private var uDownTex = -1
     private var uDownTexel = -1
     private var uUpTex = -1
@@ -176,9 +82,9 @@ void main() {
         if (failed) return false
         if (progComp != 0) return true
         return try {
-            progDown = program(DOWN)
-            progUp = program(UP)
-            progComp = program(COMPOSITE)
+            progDown = LyricProgram.DOWN.link()
+            progUp = LyricProgram.UP.link()
+            progComp = LyricProgram.GLOW.link()
             uDownTex = GL20.glGetUniformLocation(progDown, "tex")
             uDownTexel = GL20.glGetUniformLocation(progDown, "texel")
             uUpTex = GL20.glGetUniformLocation(progUp, "tex")

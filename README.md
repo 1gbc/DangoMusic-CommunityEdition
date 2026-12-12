@@ -2,7 +2,7 @@
 
 # DangoMusic Community Edition
 
-Minecraft **1.18.2 / Forge** 移植的构建、安装及验证说明见 [forge-1.18.2/README.md](forge-1.18.2/README.md)。
+本仓库用一套功能代码构建三个版本。下文以 **GTNH 1.7.10** 为例。其他实例请看 [Forge 1.18.2](forge-1.18.2/README.md) 或 [NeoForge 1.21.1](neoforge-1.21.1/README.md)。[多版本开发指南](docs/MULTIVERSION.md) 列出了各版构建命令、安装包名和适配边界。
 
 玩 GTNH 肝产线、等合成、挂机器的时候太安静？不如直接把网易云音乐和 Apple Music 搬进 Minecraft 1.7.10 里。
 
@@ -118,6 +118,6 @@ Minecraft **1.18.2 / Forge** 移植的构建、安装及验证说明见 [forge-1
 
 * **项目来源**：本项目是 [Sorihiko/DangoMusic](https://github.com/Sorihiko/DangoMusic)（[移植起点 v1.7.3](https://github.com/Sorihiko/DangoMusic/tree/1e82730e6cbf19301e33cc6901f210bcffe9ea2c)）的非官方 GTNH 移植版，以 **GPL-3.0** 协议开源。
 
-* **开发构建**：使用 JDK 25 运行 Gradle、JDK 8 作为编译工具链（Kotlin 2.2.21），并用 .NET 8 SDK 构建内置 Windows 辅助组件。
+* **开发构建**　GTNH 用 JDK 25 启动 Gradle、JDK 8 编译。Forge 1.18.2 用 JDK 17，NeoForge 1.21.1 用 JDK 21。三版都使用 .NET 8 SDK 构建内置 Windows 助手。
 
 [贡献指南](CONTRIBUTING.md) · [致谢](CREDITS.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [许可证](LICENSE)

@@ -7,4 +7,6 @@ pluginManagement {
 }
 
 rootProject.name = 'DangoMusic-Forge-1.18.2'
-include 'core'
+include 'core', 'common'
+project(':core').projectDir = file('../core')
+project(':common').projectDir = file('../common')

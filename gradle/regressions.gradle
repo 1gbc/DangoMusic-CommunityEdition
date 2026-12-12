@@ -1,0 +1,67 @@
+// Run existing JVM fixtures without contacting music services or reusing real settings.
+// They use the build JVM's language level. Production classes still target Java 8.
+def fixtures = files(fileTree('tools/lyrics-regression') { include '*Check.java' },
+                     fileTree('tools/network-regression') { include '*Check.java' },
+                     fileTree('tools/ui') { include '*Check.java' })
+def classesDir = layout.buildDirectory.dir('regressions/classes')
+def cp = sourceSets.main.output + sourceSets.main.compileClasspath
+def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.current() }
+def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.current() }
+def compileChecks = tasks.register('compileRegressionChecks', JavaCompile) {
+    javaCompiler = compiler
+    source fixtures
+    source "opengl/src/test/java"
+    classpath = cp
+    destinationDirectory = classesDir
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
+
+def allChecks = tasks.register('regressionTest') {
+    description = 'Run offline player, UI, lyrics and cache regression checks.'
+    group = 'verification'
+}
+fixtures.files.each { fixture ->
+    def name = fixture.name - '.java'
+    def check = tasks.register("run$name", JavaExec) {
+        dependsOn compileChecks
+        javaLauncher = launcher
+        mainClass = name
+        classpath = cp + sourceSets.main.runtimeClasspath + files(classesDir)
+        maxHeapSize = '512m'
+        systemProperty 'java.awt.headless', 'true'
+        systemProperty 'file.encoding', 'UTF-8'
+        doFirst {
+            def home = java.nio.file.Files.createTempDirectory(temporaryDir.toPath(), 'home-').toFile()
+            workingDir home
+            args home.absolutePath
+            systemProperty 'user.home', home.absolutePath
+            systemProperty 'java.io.tmpdir', home.absolutePath
+            for (key in ['LOCALAPPDATA', 'APPDATA', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) {
+                environment key, home.absolutePath
+            }
+        }
+    }
+    if (name != 'CjkFontCacheCheck') allChecks.configure { dependsOn check }
+}
+
+// LWJGL 2 is needed only for this optional offscreen check.
+def os = System.getProperty('os.name').toLowerCase()
+def legacyNatives = configurations.create('regressionNatives')
+def classifier = os.contains('windows') ? 'windows' : os.contains('mac') ? 'osx' : 'linux'
+dependencies.add(legacyNatives.name, "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209:natives-$classifier")
+def nativeDir = layout.buildDirectory.dir('regressions/natives')
+def extract = tasks.register('extractRegressionNatives', Sync) {
+    from { legacyNatives.collect { zipTree(it) } }
+    include '*.dll', '*.so', '*.dylib', '*.jnilib'
+    into nativeDir
+}
+tasks.named('runCjkFontCacheCheck') {
+    dependsOn extract
+    systemProperty 'org.lwjgl.librarypath', nativeDir.get().asFile.absolutePath
+}
+tasks.register('renderTest') {
+    group = 'verification'
+    description = 'Verify GLSL and the legacy CJK font cache using a real OpenGL context.'
+    dependsOn 'runCjkFontCacheCheck'
+}

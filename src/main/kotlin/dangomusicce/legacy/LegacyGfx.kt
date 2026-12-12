@@ -1,6 +1,6 @@
 package dangomusicce.legacy
 
-import dangomusicce.font.CjkFont
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.gfx.CjkRun
 import dangomusicce.gfx.Gfx
 import dangomusicce.gfx.ContrastPass
@@ -29,11 +29,13 @@ import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
-import org.lwjgl.util.vector.Matrix4f
+import dangomusicce.client.RenderCameraPose
+import dangomusicce.gfx.LyricMatrix
+import dangomusicce.lyrics.WallVec3
 
 import kotlin.math.max
 
-/** 1.8.9 的绘图实现：OpenGL 固定管线 + 原版的 FontRenderer / TextureManager */
+/** 1.7.10 的绘图实现：OpenGL 固定管线 + 原版的 FontRenderer / TextureManager */
 object LegacyGfx : Gfx {
 
     override val textures: Textures = LegacyTextures
@@ -43,10 +45,10 @@ object LegacyGfx : Gfx {
     override fun uiTextWidth(text: String, size: Float, font: String): Float =
         LegacyGl.font(font).getTextWidth(text, size)
 
-    override fun cjkWidth(text: String, size: Float, style: Int): Float = CjkFont.width(text, size, style)
+    override fun cjkWidth(text: String, size: Float, style: Int): Float = LegacyGl.fontManager.cjk.width(text, size, style)
 
     override fun cjkPreload(c: Char, style: Int) {
-        CjkFont.glyph(c, style)
+        LegacyGl.fontManager.cjk.glyph(c, style)
     }
 
     override fun drawCjkRuns(runs: List<CjkRun>, scale: Float) {
@@ -93,8 +95,8 @@ object LegacyGfx : Gfx {
                 GL11.glDisable(GL11.GL_SCISSOR_TEST)
             }
             GL11.glColor4f(r.r, r.g, r.b, r.a.coerceIn(0f, 1f))
-            if (r.centered) CjkFont.drawCentered(r.s, r.x, r.y, r.size, r.style)
-            else CjkFont.draw(r.s, r.x, r.y, r.size, r.style)
+            if (r.centered) LegacyGl.fontManager.cjk.drawCentered(r.s, r.x, r.y, r.size, r.style)
+            else LegacyGl.fontManager.cjk.draw(r.s, r.x, r.y, r.size, r.style)
         }
 
         GL11.glDisable(GL11.GL_SCISSOR_TEST)
@@ -174,12 +176,12 @@ object LegacyText : TextCanvas {
 
     override fun color(r: Float, g: Float, b: Float, a: Float) = GL11.glColor4f(r, g, b, a)
 
-    override fun font(style: Int, font: java.awt.Font?, key: String?) = CjkFont.setFont(style, font, key)
+    override fun font(style: Int, font: java.awt.Font?, key: String?) = LegacyGl.fontManager.cjk.setFont(style, font, key)
 
     override fun smoothText(text: String, x: Float, baseline: Float, size: Float, style: Int) =
-        CjkFont.draw(text, x, baseline, size, style)
+        LegacyGl.fontManager.cjk.draw(text, x, baseline, size, style)
 
-    override fun smoothWidth(text: String, size: Float, style: Int): Float = CjkFont.width(text, size, style)
+    override fun smoothWidth(text: String, size: Float, style: Int): Float = LegacyGl.fontManager.cjk.width(text, size, style)
 
     override fun beginSmooth() {
         // 平滑字体走固定管线，直接设 GL 状态
@@ -245,6 +247,10 @@ object LegacyWorld : WorldView {
     override val cameraY: Double get() = net.minecraft.client.renderer.entity.RenderManager.instance.viewerPosY
     override val cameraZ: Double get() = net.minecraft.client.renderer.entity.RenderManager.instance.viewerPosZ
 
+    override val cameraVelocity: WallVec3
+        get() = RenderCameraPose.activeViewEntity(mc)?.let { WallVec3(it.motionX, it.motionY, it.motionZ) }
+            ?: WallVec3(0.0, 0.0, 0.0)
+
     private val viewMatrix = org.lwjgl.BufferUtils.createFloatBuffer(16)
     private val projectionMatrix = org.lwjgl.BufferUtils.createFloatBuffer(16)
     private val lyricTransform = org.lwjgl.BufferUtils.createFloatBuffer(16)
@@ -254,7 +260,7 @@ object LegacyWorld : WorldView {
         projectionMatrix.clear()
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, viewMatrix)
         GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projectionMatrix)
-        return WorldLyricCamera(Matrix4f().apply { load(viewMatrix) }, Matrix4f().apply { load(projectionMatrix) })
+        return WorldLyricCamera(LyricMatrix(viewMatrix), LyricMatrix(projectionMatrix))
     }
 
     override fun cameraAngles(): dangomusicce.gfx.ViewAngles {
@@ -312,7 +318,7 @@ object LegacyWorld : WorldView {
         GL11.glScalef(-scale, -scale, scale)
     }
 
-    override fun push(transform: Matrix4f) {
+    override fun push(transform: LyricMatrix) {
         lyricTransform.clear()
         transform.store(lyricTransform)
         lyricTransform.flip()

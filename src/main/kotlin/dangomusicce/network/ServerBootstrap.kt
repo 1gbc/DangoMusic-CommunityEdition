@@ -12,7 +12,7 @@ object ServerBootstrap {
         // 从 DangoMusic GTNH Edition 升级的服务器：server.cfg 和听歌房（groups.json）跟着复制过来
         dangomusicce.LegacyData.migrateConfig(event.modConfigurationDirectory)
         ServerConfig.load(File(event.modConfigurationDirectory, "dangomusicce/server.cfg"))
-        MusicGroups.attach(File(event.modConfigurationDirectory, "dangomusicce/groups.json"))
+        NearbyServer.start(ServerEvents, File(event.modConfigurationDirectory, "dangomusicce/groups.json"))
         FMLCommonHandler.instance().bus().register(ServerEvents)
     }
 
@@ -24,6 +24,7 @@ object ServerBootstrap {
     /** 关服前把还没落盘的听歌房改动写掉。 */
     @JvmStatic
     fun serverStopping() {
-        MusicGroups.flush()
+        ServerEvents.clear()
+        NearbyServer.reset()
     }
 }

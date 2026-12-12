@@ -8,7 +8,7 @@ import net.minecraft.client.gui.GuiMainMenu
 import org.lwjgl.input.Keyboard
 import org.lwjgl.input.Mouse
 
-/** 内置播放器在 1.8.9 里的外壳：把原版界面的事件转给共用的 [dangomusicce.music.MusicScreen] */
+/** 内置播放器在 1.7.10 里的外壳：把原版界面的事件转给共用的 [dangomusicce.music.MusicScreen] */
 class LegacyMusicScreen(
     /** 关闭后回到哪个界面（null = 回到游戏） */
     private val parent: GuiScreen? = null,
@@ -34,8 +34,7 @@ class LegacyMusicScreen(
 
     override fun initGui() {
         Keyboard.enableRepeatEvents(true)
-        screen.canEnterFreecam = { FreecamScreen.canEnter(mc) }
-        screen.onEnterFreecam = ::enterFreecam
+        screen.configureFreecam({ FreecamScreen.canEnter(mc) }, ::enterFreecam)
         if (parent is GuiMainMenu) {
             parent.width = width
             parent.height = height
@@ -48,12 +47,8 @@ class LegacyMusicScreen(
     }
 
     override fun onGuiClosed() {
-        if (!returningFromFreecam) {
-            DebugHudSession.reset()
-            screen.closeSettingsPage()
-        }
+        screen.removed(returningFromFreecam)
         inputMethod.setActive(false)
-        screen.login.close()
         Keyboard.enableRepeatEvents(false)
     }
 
@@ -96,8 +91,8 @@ class LegacyMusicScreen(
 
     override fun handleMouseInput() {
         super.handleMouseInput()
-        if (screen.isDebugHudTab && Mouse.isCreated()) {
-            DebugHudSession.onMouseMove(mc, Mouse.getEventX(), mc.displayHeight - Mouse.getEventY() - 1)
+        if (Mouse.isCreated()) {
+            screen.pointerMoved(Mouse.getEventX(), mc.displayHeight - Mouse.getEventY() - 1)
         }
         val wheel = Mouse.getEventDWheel()
         if (wheel != 0) screen.scroll(wheel, Mouse.getEventX(), mc.displayHeight - Mouse.getEventY() - 1)

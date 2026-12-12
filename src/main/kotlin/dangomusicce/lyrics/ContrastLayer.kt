@@ -1,9 +1,10 @@
 package dangomusicce.lyrics
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoLogger
 import dangomusicce.gfx.ContrastPass
 import dangomusicce.legacy.LegacyGfx
-import dangomusicce.legacy.mc
+import dangomusicce.shader.LyricProgram
 import dangomusicce.ui.glass.GlassBackdrop
 import dangomusicce.ui.glass.GlassTarget
 import dangomusicce.utils.render.GlCaps
@@ -27,42 +28,6 @@ import org.lwjgl.opengl.GLContext
  */
 class ContrastLayer : ContrastPass {
 
-    private companion object {
-        const val VERT = """
-#version 120
-void main() {
-    gl_TexCoord[0] = gl_MultiTexCoord0;
-    gl_Position = gl_Vertex;
-}
-"""
-
-        const val COMPOSITE = """
-#version 120
-uniform sampler2D mask;
-uniform sampler2D scene;
-uniform vec2 screen;
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-void main() {
-    vec2 uv = gl_FragCoord.xy / screen;
-    vec4 m = texture2D(mask, uv);
-    if (m.a < 0.003) discard;
-    vec3 c = clamp(m.rgb / m.a, 0.0, 1.0);
-    vec3 bg = texture2D(scene, uv).rgb;
-    float lc = luma(c);
-    float backgroundLuma = luma(bg);
-    float difference = abs(lc - backgroundLuma);
-    // Saturated scenery can still be close to the text in luminance.
-    float chromaDifference = length(c - bg) * 0.25;
-    float sim = 1.0 - smoothstep(0.13, 0.42, max(chromaDifference, difference));
-    // 阴影、描边（很暗）不动
-    sim *= smoothstep(0.08, 0.16, lc);
-    vec3 target = backgroundLuma > 0.45 ? c * 0.15 : mix(c, vec3(1.0), 0.86);
-    vec3 outc = mix(c, target, sim);
-    gl_FragColor = vec4(outc * m.a, m.a);
-}
-"""
-    }
-
     private var program = 0
     private var failed = false
     private val backdrop by lazy { GlassBackdrop() }
@@ -72,21 +37,6 @@ void main() {
     private val savedViewport = BufferUtils.createIntBuffer(16)
     private val savedClear = BufferUtils.createFloatBuffer(16)
     private var active = false
-
-    private fun compile(type: Int, src: String): Int {
-        val id = GL20.glCreateShader(type)
-        val bytes = src.toByteArray(Charsets.UTF_8)
-        val source = BufferUtils.createByteBuffer(bytes.size)
-        source.put(bytes).flip()
-        GL20.glShaderSource(id, source)
-        GL20.glCompileShader(id)
-        if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            val log = GL20.glGetShaderInfoLog(id, 4096)
-            GL20.glDeleteShader(id)
-            error("Contrast shader compile failed: $log")
-        }
-        return id
-    }
 
     private var uMask = -1
     private var uScene = -1
@@ -101,19 +51,7 @@ void main() {
         }
         if (program != 0) return true
         return try {
-            val vs = compile(GL20.GL_VERTEX_SHADER, VERT)
-            val fs = compile(GL20.GL_FRAGMENT_SHADER, COMPOSITE)
-            val p = GL20.glCreateProgram()
-            GL20.glAttachShader(p, vs)
-            GL20.glAttachShader(p, fs)
-            GL20.glLinkProgram(p)
-            GL20.glDeleteShader(vs)
-            GL20.glDeleteShader(fs)
-            if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-                val log = GL20.glGetProgramInfoLog(p, 4096)
-                GL20.glDeleteProgram(p)
-                error("Contrast shader link failed: $log")
-            }
+            val p = LyricProgram.CONTRAST.link()
             program = p
             uMask = GL20.glGetUniformLocation(p, "mask")
             uScene = GL20.glGetUniformLocation(p, "scene")

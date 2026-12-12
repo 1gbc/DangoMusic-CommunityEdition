@@ -25,13 +25,13 @@ JAR_LICENSES = [
 BUNDLED_HELPERS = {
     'assets/' + MOD_ID + '/apple-player/windows-x64.zip': (
         'DangoApplePlayer.runtimeconfig.json',
-        ['DangoApplePlayer.exe', 'DangoApplePlayer.dll', 'WebView2Loader.dll',
+        ['DangoApplePlayer.exe', 'DangoApplePlayer.dll', 'DangoApplePlayer.deps.json', 'WebView2Loader.dll',
          'licenses/DangoMusic-GPL-3.0.txt', 'licenses/WebView2-SDK-LICENSE.txt',
          'licenses/WebView2-SDK-NOTICE.txt'],
     ),
     'assets/' + MOD_ID + '/bilibili-live/windows-x64.zip': (
         'BilibiliLiveHelper.runtimeconfig.json',
-        ['BilibiliLiveHelper.exe', 'BilibiliLiveHelper.dll'],
+        ['BilibiliLiveHelper.exe', 'BilibiliLiveHelper.dll', 'BilibiliLiveHelper.deps.json'],
     ),
 }
 
@@ -62,25 +62,30 @@ def declares_version(build_script, version):
 def check_jar(data, version):
     """Fail unless the bytes are the installable JAR of this version with its license files and helpers."""
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
-        names = set(jar.namelist())
-        missing = [name for name in JAR_LICENSES if name not in names]
-        if missing:
-            raise ValueError('JAR lacks license files: ' + ', '.join(missing))
-        if any('DangoCodecRebuildProbe' in name for name in names):
-            raise ValueError('JAR contains the codec rebuild probe; build without --probe')
+        check_packaged_resources(jar)
         info = json.loads(jar.read('mcmod.info'))[0]
         if info['modid'] != MOD_ID or info['version'] != version:
             raise ValueError('mcmod.info says %s %s, expected %s %s'
                              % (info['modid'], info['version'], MOD_ID, version))
-        for path, (runtime_config, required) in BUNDLED_HELPERS.items():
-            if path not in names:
-                raise ValueError('JAR lacks the bundled helper ' + path)
-            with zipfile.ZipFile(io.BytesIO(jar.read(path))) as helper:
-                inside = set(helper.namelist())
-                absent = [name for name in required + [runtime_config] if name not in inside]
-                if absent:
-                    raise ValueError(path + ' lacks: ' + ', '.join(absent))
-                options = json.loads(helper.read(runtime_config))['runtimeOptions']
-                # Framework-dependent only: the release must not redistribute the .NET runtime.
-                if 'includedFrameworks' in options or not ('framework' in options or 'frameworks' in options):
-                    raise ValueError(path + ' must be a framework-dependent build')
+
+
+def check_packaged_resources(jar):
+    """Verify the same licenses, runtime policy and helper files for every loader."""
+    names = set(jar.namelist())
+    missing = [name for name in JAR_LICENSES if name not in names]
+    if missing:
+        raise ValueError('JAR lacks license files: ' + ', '.join(missing))
+    if any('DangoCodecRebuildProbe' in name for name in names):
+        raise ValueError('JAR contains the codec rebuild probe; build without --probe')
+    for path, (runtime_config, required) in BUNDLED_HELPERS.items():
+        if path not in names:
+            raise ValueError('JAR lacks the bundled helper ' + path)
+        with zipfile.ZipFile(io.BytesIO(jar.read(path))) as helper:
+            inside = set(helper.namelist())
+            absent = [name for name in required + [runtime_config] if name not in inside]
+            if absent:
+                raise ValueError(path + ' lacks: ' + ', '.join(absent))
+            options = json.loads(helper.read(runtime_config))['runtimeOptions']
+            # Framework-dependent only: the release must not redistribute the .NET runtime.
+            if 'includedFrameworks' in options or not ('framework' in options or 'frameworks' in options):
+                raise ValueError(path + ' must be a framework-dependent build')

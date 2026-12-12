@@ -1,6 +1,5 @@
 package dangomusicce.network
 
-import com.google.gson.Gson
 import cpw.mods.fml.common.FMLCommonHandler
 import cpw.mods.fml.common.network.NetworkRegistry
 import cpw.mods.fml.common.network.simpleimpl.IMessage
@@ -17,7 +16,6 @@ import net.minecraft.entity.player.EntityPlayerMP
  * is a no-op stub, so a dedicated server never loads client classes (and vice versa).
  */
 object NetworkBootstrap {
-    val gson = Gson()
 
     private var initialized = false
     private var channel: SimpleNetworkWrapper? = null
@@ -43,17 +41,8 @@ object NetworkBootstrap {
         )
     }
 
-    private fun fits(json: String): Boolean {
-        val size = json.toByteArray(Charsets.UTF_8).size
-        if (size <= NearbyProtocol.MAX_PACKET_BYTES) return true
-        DangoLogger.warn("DangoMusic packet dropped: {} bytes (limit {})", size, NearbyProtocol.MAX_PACKET_BYTES)
-        return false
-    }
-
-    fun sendToServer(type: Int, payload: Any) {
+    fun sendToServer(type: Int, json: String) {
         val ch = channel ?: return
-        val json = gson.toJson(payload)
-        if (!fits(json)) return
         try {
             ch.sendToServer(C2SMessage(type, json))
         } catch (e: Exception) {
@@ -61,14 +50,8 @@ object NetworkBootstrap {
         }
     }
 
-    fun sendTo(player: EntityPlayerMP, type: Int, payload: Any) {
-        val json = gson.toJson(payload)
-        sendJsonTo(player, type, json)
-    }
-
     fun sendJsonTo(player: EntityPlayerMP, type: Int, json: String) {
         val ch = channel ?: return
-        if (!fits(json)) return
         try {
             ch.sendTo(S2CMessage(type, json), player)
         } catch (e: Exception) {
@@ -80,7 +63,7 @@ object NetworkBootstrap {
 class C2SHandler : IMessageHandler<C2SMessage, IMessage?> {
     override fun onMessage(message: C2SMessage, ctx: MessageContext): IMessage? {
         val player = ctx.serverHandler.playerEntity ?: return null
-        NearbyServer.handle(player, message.type, message.json)
+        ServerEvents.receive(player, message)
         return null
     }
 }

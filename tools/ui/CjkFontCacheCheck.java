@@ -1,8 +1,12 @@
 import dangomusicce.font.CjkFont;
+import dangomusicce.font.LegacyFontTextures;
+import dangomusicce.shader.ShaderChecks;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.util.vector.Matrix4f;
+import org.lwjgl.util.vector.Vector2f;
 import org.lwjgl.opengl.Pbuffer;
 import org.lwjgl.opengl.PixelFormat;
 
@@ -22,6 +26,7 @@ import java.util.Map;
  * Needs the LWJGL natives: -Dorg.lwjgl.librarypath=&lt;folder with lwjgl64.dll or liblwjgl64.so&gt;.
  */
 public final class CjkFontCacheCheck {
+    private static final CjkFont FONT = new CjkFont(LegacyFontTextures.INSTANCE);
     private static final int WIDTH = 256;
     private static final int HEIGHT = 64;
     private static final int PAGE = 1024;
@@ -36,7 +41,7 @@ public final class CjkFontCacheCheck {
     private static Object field(String name) throws Exception {
         Field field = CjkFont.class.getDeclaredField(name);
         field.setAccessible(true);
-        return field.get(CjkFont.INSTANCE);
+        return field.get(FONT);
     }
 
     @SuppressWarnings("unchecked")
@@ -81,7 +86,7 @@ public final class CjkFontCacheCheck {
         GL11.glClearColor(0f, 0f, 0f, 1f);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
         GL11.glColor4f(1f, 1f, 1f, 1f);
-        CjkFont.INSTANCE.draw(text, 4f, 44f, 32f, style);
+        FONT.draw(text, 4f, 44f, 32f, style);
         GL11.glFinish();
         ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
         GL11.glReadPixels(0, 0, WIDTH, HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
@@ -93,7 +98,7 @@ public final class CjkFontCacheCheck {
     }
 
     private static void run() throws Exception {
-        CjkFont font = CjkFont.INSTANCE;
+        CjkFont font = FONT;
         int slot = CjkFont.LYRIC;
         String line = "Lyrics 歌词";
 
@@ -185,6 +190,15 @@ public final class CjkFontCacheCheck {
             Display.create();
         }
         try {
+            ShaderChecks.run((shader, screen, bounds, style, dx, dy) -> {
+                shader.setup(new Matrix4f().translate(new Vector2f(dx, dy)), screen, bounds, style, 1f);
+                GL11.glBegin(GL11.GL_QUADS);
+                GL11.glVertex2f(0, 0);
+                GL11.glVertex2f(240, 0);
+                GL11.glVertex2f(240, 60);
+                GL11.glVertex2f(0, 60);
+                GL11.glEnd();
+            });
             run();
         } finally {
             if (surface != null) surface.destroy(); else Display.destroy();

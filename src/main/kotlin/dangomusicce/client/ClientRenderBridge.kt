@@ -1,6 +1,7 @@
 package dangomusicce.client
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent
+import cpw.mods.fml.common.network.FMLNetworkEvent
 import cpw.mods.fml.common.gameevent.TickEvent as ForgeTickEvent
 import dangomusicce.DangoClient
 import dangomusicce.DangoLogger
@@ -22,6 +23,12 @@ import net.minecraftforge.client.event.RenderGameOverlayEvent
 import net.minecraftforge.client.event.RenderWorldLastEvent
 
 internal object ClientRenderBridge {
+    @SubscribeEvent
+    fun onConnected(event: FMLNetworkEvent.ClientConnectedToServerEvent) = NearbyClient.onConnected()
+
+    @SubscribeEvent
+    fun onDisconnected(event: FMLNetworkEvent.ClientDisconnectionFromServerEvent) = NearbyClient.onDisconnected()
+
     private var graphicsAttempted = false
     private var playerListResolution: ScaledResolution? = null
     var graphicsReady = false
@@ -65,7 +72,7 @@ internal object ClientRenderBridge {
                 val drawn = playerListResolution === event.resolution
                 playerListResolution = null
                 DangoMusic.callEvent(HudRenderEvent(if (drawn) PlayerListOverlay.bounds(event.resolution) else null))
-                BilibiliRequestHud.render(Minecraft.getMinecraft())
+                BilibiliRequestHud.render()
             }
             else -> Unit
         }
@@ -80,7 +87,7 @@ internal object ClientRenderBridge {
         val modules = DangoMusic.instance.moduleManager
         modules.get(DynamicIslandModule::class.java).render(HudRenderEvent())
         modules.get(LyricsModule::class.java).renderCockpit()
-        BilibiliRequestHud.render(mc)
+        BilibiliRequestHud.render()
     }
 
     @SubscribeEvent

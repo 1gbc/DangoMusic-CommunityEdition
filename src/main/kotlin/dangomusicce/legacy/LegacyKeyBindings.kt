@@ -1,5 +1,6 @@
 package dangomusicce.legacy
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoMusic
 
 import dangomusicce.platform.KeyBindingLink

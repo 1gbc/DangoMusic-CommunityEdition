@@ -1,3 +1,7 @@
+import dangomusicce.gfx.LyricMatrix;
+import dangomusicce.gfx.LyricPoint;
+import dangomusicce.gfx.WorldLyricCamera;
+import java.nio.FloatBuffer;
 import org.lwjgl.util.vector.Matrix4f;
 import org.lwjgl.util.vector.Vector3f;
 import org.lwjgl.util.vector.Vector4f;
@@ -6,6 +10,29 @@ import java.util.Arrays;
 
 /** Check the projected lyric bounds without opening Minecraft or creating a GL context. */
 public class WorldLyricCameraCheck {
+    // Keep LWJGL 2 as an independent oracle for the original game transforms.
+    private static LyricMatrix capture(Matrix4f matrix) {
+        FloatBuffer values = FloatBuffer.allocate(16);
+        matrix.store(values);
+        values.rewind();
+        return new LyricMatrix(values);
+    }
+
+    private static Matrix4f nativeMatrix(Object result) {
+        if (result == null) return null;
+        FloatBuffer values = FloatBuffer.allocate(16);
+        ((LyricMatrix)result).store(values);
+        values.rewind();
+        Matrix4f matrix = new Matrix4f();
+        matrix.load(values);
+        return matrix;
+    }
+
+    private static Vector3f vector(Object result) {
+        LyricPoint point = (LyricPoint)result;
+        return new Vector3f(point.getX(), point.getY(), point.getZ());
+    }
+
     private static void check(float pitch, float yaw, float roll, float aspect, float fov, float width,
                               float top, float bottom, float floor, boolean facePlayer, boolean fit) throws Exception {
         check(pitch, yaw, roll, aspect, fov, width, top, bottom, floor, facePlayer, fit, 0f, 0f);
@@ -29,13 +56,8 @@ public class WorldLyricCameraCheck {
         projection.m32 = -0.10f;
         projection.m33 = 0;
 
-        Class<?> cameraType;
-        try {
-            cameraType = Class.forName("dangomusicce.gfx.WorldLyricCamera");
-        } catch (ClassNotFoundException missingCamera) {
-            throw new AssertionError("Multiple 3D lyrics need placement from the actual perspective camera", missingCamera);
-        }
-        Object camera = cameraType.getConstructor(Matrix4f.class, Matrix4f.class).newInstance(view, projection);
+        Class<?> cameraType = WorldLyricCamera.class;
+        Object camera = new WorldLyricCamera(capture(view), capture(projection));
         var place = Arrays.stream(cameraType.getMethods())
                 .filter(method -> method.getName().startsWith("place$") && method.getParameterCount() == 9)
                 .findFirst().orElseThrow();
@@ -47,16 +69,16 @@ public class WorldLyricCameraCheck {
         if (fit ? scale >= 0.1f : scale != 0.1f) {
             throw new AssertionError("Only the oversized layout should shrink. Actual scale " + scale);
         }
-        Vector3f origin = (Vector3f)point.invoke(pose, 0f, 0f, 1f);
+        Vector3f origin = vector(point.invoke(pose, 0f, 0f, 1f));
         Vector4f center = project(origin, view, projection);
         if ((offsetX == 0f || !fit) && Math.abs(center.x / center.w + 0.5f - offsetX) > 0.001f) {
             throw new AssertionError("The left anchor must apply its available horizontal lag");
         }
-        Matrix4f worldPush = (Matrix4f)pose.getClass().getMethod("transform", float.class, float.class, float.class)
-                .invoke(pose, 0f, 0f, 1f);
+        Matrix4f worldPush = nativeMatrix(pose.getClass().getMethod("transform", float.class, float.class, float.class)
+                .invoke(pose, 0f, 0f, 1f));
         for (float x : new float[]{-width, width}) {
             for (float y : new float[]{top, bottom}) {
-                Vector3f p = (Vector3f)point.invoke(pose, x, y, 1f);
+                Vector3f p = vector(point.invoke(pose, x, y, 1f));
                 Vector4f renderPoint = Matrix4f.transform(worldPush, new Vector4f(x, y, 0, 1), null);
                 if (Math.abs(p.x - renderPoint.x) > 0.001f || Math.abs(p.y - renderPoint.y) > 0.001f
                         || Math.abs(p.z - renderPoint.z) > 0.001f) {
@@ -71,7 +93,7 @@ public class WorldLyricCameraCheck {
                 if (nx < -0.941f || nx > -0.049f || Math.abs(ny) > 0.901f) {
                     throw new AssertionError("Every lyric corner should be on the left within the screen. Found " + nx + ", " + ny);
                 }
-                Vector4f closer = project((Vector3f)point.invoke(pose, x, y, 0.35f), view, projection);
+                Vector4f closer = project(vector(point.invoke(pose, x, y, 0.35f)), view, projection);
                 if (Math.abs(nx - closer.x / closer.w) > 0.001f || Math.abs(ny - closer.y / closer.w) > 0.001f) {
                     throw new AssertionError("Avoiding geometry must preserve the projected position and size");
                 }
@@ -94,15 +116,15 @@ public class WorldLyricCameraCheck {
         projection.m23 = -1f;
         projection.m33 = 0f;
 
-        Class<?> camera = Class.forName("dangomusicce.gfx.WorldLyricCamera");
-        Object instance = camera.getConstructor(Matrix4f.class, Matrix4f.class).newInstance(view, projection);
+        Class<?> camera = WorldLyricCamera.class;
+        Object instance = new WorldLyricCamera(capture(view), capture(projection));
         var place = Arrays.stream(camera.getMethods())
                 .filter(m -> m.getName().startsWith("place$") && m.getParameterCount() == 9).findFirst().orElseThrow();
         Object pose = place.invoke(instance, 10f, 0.1f, 25f, -18f, 24f, Float.NaN, tilted, 0f, 0f);
         var point = pose.getClass().getMethod("point", float.class, float.class, float.class);
-        Vector3f center = (Vector3f) point.invoke(pose, 0f, 0f, 1f);
-        Vector3f right = (Vector3f) point.invoke(pose, 1f, 0f, 1f);
-        Vector3f down = (Vector3f) point.invoke(pose, 0f, 1f, 1f);
+        Vector3f center = vector(point.invoke(pose, 0f, 0f, 1f));
+        Vector3f right = vector(point.invoke(pose, 1f, 0f, 1f));
+        Vector3f down = vector(point.invoke(pose, 0f, 1f, 1f));
         Vector4f r = Matrix4f.transform(view, new Vector4f(right.x - center.x, right.y - center.y, right.z - center.z, 0f), null);
         Vector4f d = Matrix4f.transform(view, new Vector4f(down.x - center.x, down.y - center.y, down.z - center.z, 0f), null);
         return new float[]{r.x / r.length(), r.y / r.length(), r.z / r.length(),
@@ -132,8 +154,8 @@ public class WorldLyricCameraCheck {
         projection.m11 = (float)(1 / Math.tan(Math.toRadians(35)));
         projection.m23 = -1f;
         projection.m33 = 0f;
-        Class<?> type = Class.forName("dangomusicce.gfx.WorldLyricCamera");
-        Object camera = type.getConstructor(Matrix4f.class, Matrix4f.class).newInstance(view, projection);
+        Class<?> type = WorldLyricCamera.class;
+        Object camera = new WorldLyricCamera(capture(view), capture(projection));
         var clamp = Arrays.stream(type.getMethods()).filter(m -> m.getName().startsWith("limitUpwardLift$"))
             .findFirst().orElseThrow(() -> new AssertionError("Ground lift needs to respect the rendered camera"));
         double sent = (Double)clamp.invoke(camera, 0.0, (double)y, (double)z, (double)requested);
@@ -159,16 +181,16 @@ public class WorldLyricCameraCheck {
         projection.m32 = -0.10f;
         projection.m33 = 0f;
 
-        Class<?> type = Class.forName("dangomusicce.gfx.WorldLyricCamera");
-        Object camera = type.getConstructor(Matrix4f.class, Matrix4f.class).newInstance(view, projection);
+        Class<?> type = WorldLyricCamera.class;
+        Object camera = new WorldLyricCamera(capture(view), capture(projection));
         var fit = Arrays.stream(type.getMethods()).filter(m -> m.getName().startsWith("fitFloatingLine$"))
             .findFirst().orElseThrow();
         double direction = Math.toRadians(linePitch);
         float halfWidth = 43f;
         float top = -11f;
         float bottom = 17f;
-        Matrix4f corrected = (Matrix4f)fit.invoke(camera, 0.0, -10 * Math.sin(direction), 10 * Math.cos(direction),
-            0f, linePitch, 0.046f, halfWidth, top, bottom, 10f, Float.NaN, strength);
+        Matrix4f corrected = nativeMatrix(fit.invoke(camera, 0.0, -10 * Math.sin(direction), 10 * Math.cos(direction),
+            0f, linePitch, 0.046f, halfWidth, top, bottom, 10f, Float.NaN, strength));
         if ((corrected != null) != needsCorrection) {
             throw new AssertionError("Unexpected correction at view pitch " + viewPitch + ", line pitch " + linePitch);
         }
@@ -193,7 +215,7 @@ public class WorldLyricCameraCheck {
         projection.m23 = -1f;
         projection.m32 = -0.10f;
         projection.m33 = 0f;
-        var type = Class.forName("dangomusicce.gfx.WorldLyricCamera");
+        var type = WorldLyricCamera.class;
         var fit = Arrays.stream(type.getMethods()).filter(m -> m.getName().startsWith("fitFloatingLine$"))
                 .findFirst().orElseThrow();
         float distance = 10f * reach;
@@ -208,9 +230,9 @@ public class WorldLyricCameraCheck {
             guard = guard * guard * (3f - 2f * guard);
             Matrix4f view = new Matrix4f().rotate((float)Math.toRadians(pitch), new Vector3f(1, 0, 0))
                     .rotate((float)Math.PI, new Vector3f(0, 1, 0));
-            Object camera = type.getConstructor(Matrix4f.class, Matrix4f.class).newInstance(view, projection);
-            Matrix4f pose = (Matrix4f)fit.invoke(camera, 0.0, 0.0, (double)distance, 0f, 0f, scale,
-                    halfWidth, top, bottom, distance, Float.NaN, guard);
+            Object camera = new WorldLyricCamera(capture(view), capture(projection));
+            Matrix4f pose = nativeMatrix(fit.invoke(camera, 0.0, 0.0, (double)distance, 0f, 0f, scale,
+                    halfWidth, top, bottom, distance, Float.NaN, guard));
             if (pose == null) {
                 pose = new Matrix4f();
                 pose.m00 = -scale;

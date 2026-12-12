@@ -25,7 +25,9 @@ jobs:
 
       - name: Validate version and repository contents
         id: version
-        run: python3 tools/ci/check_build_version.py
+        run: |
+          python3 tools/ci/check_build_version.py
+          python3 tools/ci/check_shared_sources.py
 
       - name: Set up JDK 8 (compile toolchain)
         uses: actions/setup-java@v4
@@ -50,7 +52,7 @@ jobs:
           chmod +x gradlew
           log=$(mktemp)
           for attempt in 1 2 3; do
-            if ./gradlew build --no-daemon --stacktrace \
+            if ./gradlew build regressionTest --no-daemon --stacktrace \
               -Porg.gradle.java.installations.paths="$JAVA_HOME_8_X64" 2>&1 | tee "$log"; then
               exit 0
             fi
@@ -59,6 +61,9 @@ jobs:
             fi
             sleep "$((attempt * 15))"
           done
+
+      - name: Verify installable GTNH JAR
+        run: python3 tools/ci/verify_artifact.py 1.7.10
 
       - name: Upload JARs
         if: steps.version.outputs.release == 'true'

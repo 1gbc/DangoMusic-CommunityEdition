@@ -20,4 +20,4 @@ plugins {
     id("com.gtnewhorizons.gtnhsettingsconvention") version("2.0.33")
 }
 
-include(":core")
+include(":core", ":common")

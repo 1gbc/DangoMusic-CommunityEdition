@@ -24,7 +24,6 @@ import dangomusicce.ui.LayoutBounds;
 import dangomusicce.ui.GlassStyle;
 import dangomusicce.ui.ShapeStyle;
 import dangomusicce.ui.Theme;
-import dangomusicce.ui.UiStyle;
 import dangomusicce.ui.VectorIcon;
 import dangomusicce.utils.Color;
 
@@ -302,7 +301,7 @@ public class AppleLyricsMenuCheck {
             int trackY = Math.round(bar.getBottom() - 5.5f * unit);
             check(!player.mouseDown((int)seekHit.getX() - 2, trackY), "The old hit area cannot start a drag outside the new bar");
             check(player.mouseDown((int)(seekHit.getX() + seekHit.getWidth() / 4f), trackY), "Seek starts on the scaled track");
-            player.mouseDrag(Math.round(seekHit.getX() + seekHit.getWidth() * .75f), trackY);
+            player.mouseDrag(Math.round(seekHit.getX() + seekHit.getWidth() * .75f));
             check(Math.abs(field(player, "seekFraction").getFloat(player) - .75f) < .01f, "Drag uses the scaled track length");
             int glassBeforeSeek = glassDraws[0];
             drawBar.invoke(player, bar, snapshot);

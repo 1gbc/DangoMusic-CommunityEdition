@@ -1,0 +1,64 @@
+// Each modern builder consumes the same CE version, Kotlin backend and resources.
+def versionLine = file('../build.gradle.kts').getText('UTF-8') =~ /(?m)^version\s*=\s*"([^"]+)"/
+if (!versionLine.find()) throw new GradleException('Missing CE version in build.gradle.kts')
+project.version = versionLine.group(1)
+apply from: '../gradle/opengl.gradle'
+kotlin.sourceSets.main.kotlin.srcDir('../modern/src/main/kotlin')
+
+// The GTNH .lang files are the single source for control names in all versions.
+def labels = fileTree('../core/src/main/resources/assets/dangomusicce/lang') { include '*.lang' }
+def keyNames = layout.buildDirectory.dir('generated/key-names')
+def generateKeyNames = tasks.register('generateKeyNames') {
+    inputs.files labels
+    outputs.dir keyNames
+    doLast {
+        def dir = keyNames.get().asFile
+        dir.mkdirs()
+        def json = new groovy.json.JsonGenerator.Options().disableUnicodeEscaping().build()
+        labels.each { input ->
+            def strings = new Properties()
+            input.withReader('UTF-8') { strings.load(it) }
+            def name = input.name.toLowerCase(Locale.ROOT).replace('.lang', '.json')
+            new File(dir, name).setText(json.toJson(new TreeMap(strings)) + '\n', 'UTF-8')
+        }
+    }
+}
+tasks.named('processResources') {
+    from(generateKeyNames) { into 'assets/dangomusicce/lang' }
+}
+
+kotlin.sourceSets.test.kotlin.srcDir('../modern/src/test/kotlin')
+sourceSets.test.java.srcDirs('../modern/src/test/java', '../opengl/src/test/java')
+tasks.withType(Test).configureEach {
+    def home = project.layout.buildDirectory.dir('test-home').get().asFile.absolutePath
+    systemProperty 'user.home', home
+    environment 'APPDATA', home
+    environment 'LOCALAPPDATA', home
+}
+tasks.test {
+    useJUnitPlatform { excludeTags 'opengl' }
+    systemProperty 'file.encoding', 'UTF-8'
+    doFirst { systemProperty 'dangomusicce.testClasspath', sourceSets.test.runtimeClasspath.asPath }
+}
+tasks.compileTestJava {
+    source '../tools/lyrics-regression/GravityRainCheck.java'
+}
+
+def os = System.getProperty('os.name').toLowerCase()
+def nativeClassifier = os.contains('windows') ? 'natives-windows' : os.contains('mac') ? 'natives-macos' : 'natives-linux'
+def lwjglVersion = providers.gradleProperty('lwjglVersion').get()
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+    testRuntimeOnly "org.lwjgl:lwjgl:$lwjglVersion:$nativeClassifier"
+    testRuntimeOnly "org.lwjgl:lwjgl-glfw:$lwjglVersion:$nativeClassifier"
+    testRuntimeOnly "org.lwjgl:lwjgl-opengl:$lwjglVersion:$nativeClassifier"
+}
+tasks.register('renderTest', Test) {
+    description = 'Verify GLSL and nonblank drawing in a hidden OpenGL context.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'opengl' }
+    systemProperty 'file.encoding', 'UTF-8'
+}

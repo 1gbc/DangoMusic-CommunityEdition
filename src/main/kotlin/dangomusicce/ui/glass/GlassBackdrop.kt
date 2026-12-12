@@ -1,7 +1,7 @@
 package dangomusicce.ui.glass
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.legacy.LegacyGl
-import dangomusicce.legacy.mc
 import dangomusicce.shader.impls.QuadShader
 import dangomusicce.shader.impls.ui.GlassBlurShader
 import dangomusicce.utils.render.RenderTarget

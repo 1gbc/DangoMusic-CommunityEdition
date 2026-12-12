@@ -18,7 +18,7 @@ import dangomusicce.music.request.RequestCacheState;
 import dangomusicce.music.request.RequestEntry;
 import dangomusicce.music.request.RequestNotice;
 import dangomusicce.music.request.RequestNoticeKind;
-import dangomusicce.shadow.kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function1;
 import dangomusicce.music.request.SongRequestQuery;
 import dangomusicce.music.request.SongRequests;
 import dangomusicce.ui.LayoutBounds;

@@ -8,31 +8,32 @@ plugins {
 }
 
 group = 'dangomusicce'
-version = providers.gradleProperty('mod_version').get()
+apply from: '../gradle/modern.gradle'
 base.archivesName = 'dangomusicce'
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 
+// Launch a single relocated mod. Forge's module layer cannot see libraries that
+// are only present on Gradle's classpath. Keep development names until reobf.
+sourceSets { devMod }
 minecraft {
     mappings channel: 'official', version: '1.18.2'
     runs {
         configureEach {
+            mods { dangomusicce { source sourceSets.devMod } }
             jvmArgs '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8'
         }
         client {
             workingDirectory project.file('run/client')
-            mods { dangomusicce { source sourceSets.main } }
         }
         server {
             workingDirectory project.file('run/server')
             args '--nogui'
-            mods { dangomusicce { source sourceSets.main } }
         }
         data {
             workingDirectory project.file('run/data')
             args '--mod', 'dangomusicce', '--output', layout.buildDirectory.dir('generated/data').get().asFile.absolutePath
-            mods { dangomusicce { source sourceSets.main } }
         }
     }
 }
@@ -49,95 +50,37 @@ configurations {
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.18.2-40.3.11'
-    shade project(':core')
+    shade project(':common')
     shade 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
     shade 'org.joml:joml:1.10.5'
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 }
 
-// Share the current CE core/UI while replacing only the Minecraft/LWJGL adapters.
-def overrides = fileTree('src/main/kotlin').matching { include '**/*.kt' }.files.collect {
-    file('src/main/kotlin').toPath().relativize(it.toPath()).toString().replace('\\', '/')
-}
-def sharedKotlin = tasks.register('syncSharedSources', Sync) {
-    into layout.buildDirectory.dir('generated/sources/shared')
-    from '../src/main/kotlin'
-    exclude overrides
-    exclude 'dangomusicce/legacy/**', 'dangomusicce/utils/render/**'
-    exclude 'dangomusicce/client/ClientRenderBridge.kt', 'dangomusicce/client/DanceRenderHook.kt'
-    exclude 'dangomusicce/client/PlayerScreen.kt', 'dangomusicce/client/RenderCameraPose.kt'
-    exclude 'dangomusicce/client/DebugHudSession.kt'
-    exclude 'dangomusicce/network/DangoPacket.kt', 'dangomusicce/network/ServerEvents.kt'
-    exclude 'dangomusicce/network/CommandDangoMusic.kt'
-}
-kotlin.sourceSets.main.kotlin.srcDir(sharedKotlin.map { it.destinationDir })
-tasks.compileKotlin.dependsOn sharedKotlin
-
-def tagsDir = layout.buildDirectory.dir('generated/sources/tags')
-tasks.register('generateTags') {
-    inputs.property 'version', project.version
-    outputs.dir tagsDir
-    doLast {
-        def target = tagsDir.get().file('dangomusicce/Tags.java').asFile
-        target.parentFile.mkdirs()
-        target.setText("package dangomusicce;\npublic final class Tags {\n" +
-            "    public static final String VERSION = \"${project.version}\";\n" +
-            "    private Tags() {}\n}\n", 'UTF-8')
-    }
-}
-sourceSets.main.java.srcDir(tagsDir)
-tasks.compileJava.dependsOn 'generateTags'
-tasks.compileKotlin.dependsOn 'generateTags'
+// Include ForgeGradle's MCP mappings and game runtime but not a second set of bundled libraries.
+sourceSets.devMod.runtimeClasspath += configurations.runtimeClasspath - configurations.shade
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
 tasks.processResources {
     inputs.property 'version', project.version
     filesMatching('META-INF/mods.toml') { expand version: project.version }
-    from('../src/main/resources') {
-        exclude 'mcmod.info', 'assets/dangomusicce/lang/*.lang', 'assets/dangomusicce/shaders/**'
-    }
 }
-tasks.test {
-    useJUnitPlatform { excludeTags 'opengl' }
-    systemProperty 'file.encoding', 'UTF-8'
-    doFirst { systemProperty 'dangomusicce.testClasspath', sourceSets.test.runtimeClasspath.asPath }
-}
-tasks.compileTestJava {
-    source '../tools/lyrics-regression/GravityRainCheck.java'
-}
-
-def nativeClassifier = System.getProperty('os.name').toLowerCase().contains('windows') ?
-    'natives-windows' : 'natives-linux'
-dependencies {
-    testRuntimeOnly "org.lwjgl:lwjgl:3.2.2:$nativeClassifier"
-    testRuntimeOnly "org.lwjgl:lwjgl-glfw:3.2.2:$nativeClassifier"
-    testRuntimeOnly "org.lwjgl:lwjgl-opengl:3.2.2:$nativeClassifier"
-}
-tasks.register('renderTest', Test) {
-    description = 'Verify GLSL and nonblank drawing in a hidden OpenGL context.'
-    group = 'verification'
-    testClassesDirs = sourceSets.test.output.classesDirs
-    classpath = sourceSets.test.runtimeClasspath
-    useJUnitPlatform { includeTags 'opengl' }
-    systemProperty 'file.encoding', 'UTF-8'
-}
-
-apply from: 'helpers.gradle'
+apply from: '../gradle/helpers.gradle'
+apply from: '../gradle/shading.gradle'
 
 tasks.jar { archiveClassifier = 'dev' }
-tasks.named('shadowJar', ShadowJar) {
+tasks.withType(ShadowJar).configureEach {
     configurations = [project.configurations.shade]
-    archiveClassifier = '1.18.2-forge'
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    relocate 'kotlin', 'dangomusicce.shadow.kotlin'
-    relocate 'org.jetbrains.annotations', 'dangomusicce.shadow.annotations'
     relocate 'org.joml', 'dangomusicce.shadow.joml'
-    relocate 'javazoom', 'dangomusicce.shadow.javazoom'
-    relocate 'com.jcraft', 'dangomusicce.shadow.jcraft'
-    relocate 'com.google.zxing', 'dangomusicce.shadow.zxing'
-    exclude 'module-info.class', 'META-INF/versions/**', 'META-INF/*.kotlin_module'
-    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+}
+tasks.named('shadowJar') { archiveClassifier = '1.18.2-forge' }
+def devShadow = tasks.register('devShadow', ShadowJar) {
+    from sourceSets.main.output
+    archiveClassifier = 'dev-shadow'
+    destinationDirectory = layout.buildDirectory.dir('dev')
+}
+tasks.named('processDevModResources') {
+    from(devShadow.flatMap { it.archiveFile }.map { zipTree(it) })
 }
 reobf { shadowJar {} }
 tasks.shadowJar.finalizedBy 'reobfShadowJar'

@@ -1,11 +1,12 @@
 package dangomusicce.lyrics
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoLogger
 import dangomusicce.gfx.GlassTextPass
 import dangomusicce.gfx.GlassTextStyle
 import dangomusicce.gfx.GlassTextView
 import dangomusicce.legacy.LegacyGfx
-import dangomusicce.legacy.mc
+import dangomusicce.shader.LyricProgram
 import dangomusicce.ui.glass.GlassBackdrop
 import dangomusicce.ui.glass.GlassTarget
 import dangomusicce.utils.render.GlCaps
@@ -37,135 +38,6 @@ class GlassText : GlassTextPass {
 
     private companion object {
         const val LEVELS = 6
-
-        const val VERT = """
-#version 120
-void main() {
-    gl_TexCoord[0] = gl_MultiTexCoord0;
-    gl_Position = gl_Vertex;
-}
-"""
-
-        const val DOWN = """
-#version 120
-uniform sampler2D tex;
-uniform vec2 texel;
-void main() {
-    vec2 uv = gl_TexCoord[0].xy;
-    vec4 c = texture2D(tex, uv) * 4.0;
-    c += texture2D(tex, uv - texel);
-    c += texture2D(tex, uv + texel);
-    c += texture2D(tex, uv + vec2(texel.x, -texel.y));
-    c += texture2D(tex, uv + vec2(-texel.x, texel.y));
-    gl_FragColor = c / 8.0;
-}
-"""
-
-        const val COPY = """
-#version 120
-uniform sampler2D tex;
-void main() {
-    gl_FragColor = texture2D(tex, gl_TexCoord[0].xy);
-}
-"""
-
-        const val UP = """
-#version 120
-uniform sampler2D tex;
-uniform vec2 texel;
-uniform float intensity;
-void main() {
-    vec2 uv = gl_TexCoord[0].xy;
-    vec4 s = texture2D(tex, uv + vec2(-2.0 * texel.x, 0.0));
-    s += texture2D(tex, uv + vec2(2.0 * texel.x, 0.0));
-    s += texture2D(tex, uv + vec2(0.0, -2.0 * texel.y));
-    s += texture2D(tex, uv + vec2(0.0, 2.0 * texel.y));
-    s += texture2D(tex, uv + vec2(-texel.x, texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(texel.x, texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(texel.x, -texel.y)) * 2.0;
-    s += texture2D(tex, uv + vec2(-texel.x, -texel.y)) * 2.0;
-    gl_FragColor = s / 12.0 * intensity;
-}
-"""
-
-        // 合成：mask = 遮罩（预乘：rgb = 字的颜色 × 亮度，颜色最亮的通道是 1），d0 / d1 = 模糊后的遮罩（算法线），
-        // halo = 放大叠回来的光晕（带每个字自己的颜色），sharp / soft = 字后面的画面（清晰 / 轻度模糊）
-        const val COMPOSITE = """
-#version 120
-uniform sampler2D mask;
-uniform sampler2D d0;
-uniform sampler2D d1;
-uniform sampler2D halo;
-uniform sampler2D sharp;
-uniform sampler2D soft;
-uniform vec2 screen;
-uniform vec2 t0;
-uniform vec2 t1;
-uniform float opacity;
-uniform float refraction;
-uniform float emission;
-uniform float haloAmt;
-uniform float frost;
-uniform float solid;
-uniform float tintText;
-uniform float brightness;
-uniform float contrast;
-float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-// 字和后面的画面颜色太接近时，往相反的明暗方向推：背景亮就把字压暗，背景暗就把字提亮（保留字的色相）
-vec3 separate(vec3 col, vec3 bg) {
-    float d = max(length(col - bg) * 0.7, abs(luma(col) - luma(bg)) * 1.6);
-    float sim = 1.0 - smoothstep(0.18, 0.42, d);
-    vec3 target = luma(bg) > 0.45 ? col * 0.22 : mix(col, vec3(1.0), 0.75);
-    return mix(col, target, sim);
-}
-void main() {
-    vec2 uv = gl_FragCoord.xy / screen;
-    vec4 m = texture2D(mask, uv);
-    float cov = m.a;
-    vec3 behind = texture2D(soft, uv).rgb;
-    float shadowMask = texture2D(d0, uv + vec2(-0.75, 1.0) / screen).a;
-    float shadow = shadowMask * opacity * mix(0.10, 0.54, smoothstep(0.22, 0.68, luma(behind)));
-    vec3 energy = texture2D(halo, uv).rgb * haloAmt;
-    if (cov < 0.003 && shadow < 0.003 && energy.r + energy.g + energy.b < 0.003) discard;
-    vec3 g = vec3(1.0) - exp(-energy);
-    g = floor(g * 255.0 + rand(gl_FragCoord.xy)) / 255.0;
-    if (cov < 0.003) {
-        gl_FragColor = vec4(g * (1.0 - shadow), shadow);
-        return;
-    }
-
-    float hx = (texture2D(d0, uv + vec2(t0.x, 0.0)).a - texture2D(d0, uv - vec2(t0.x, 0.0)).a) * 0.6
-             + (texture2D(d1, uv + vec2(t1.x, 0.0)).a - texture2D(d1, uv - vec2(t1.x, 0.0)).a) * 0.4;
-    float hy = (texture2D(d0, uv + vec2(0.0, t0.y)).a - texture2D(d0, uv - vec2(0.0, t0.y)).a) * 0.6
-             + (texture2D(d1, uv + vec2(0.0, t1.y)).a - texture2D(d1, uv - vec2(0.0, t1.y)).a) * 0.4;
-    vec3 n = normalize(vec3(-hx * 2.4, -hy * 2.4, 1.0));
-    vec3 c = clamp(m.rgb / max(cov, 0.02), 0.0, 1.0);
-    float lit = max(c.r, max(c.g, c.b));
-    vec3 hue = c / max(lit, 0.001);
-
-    vec2 off = -n.xy * refraction / screen;
-    vec3 sharpC = vec3(texture2D(sharp, uv + off * 1.25).r, texture2D(sharp, uv + off).g, texture2D(sharp, uv + off * 0.75).b);
-    vec3 bg = mix(sharpC, texture2D(soft, uv + off).rgb, frost);
-    float fres = pow(1.0 - n.z, 1.3);
-    float spec = pow(max(dot(n, normalize(vec3(-0.5, 0.55, 0.68))), 0.0), 22.0);
-    vec3 rim = mix(vec3(1.0), hue, 0.35) * (fres * 1.1 + spec * 0.7) * (0.45 + 0.55 * lit);
-    vec3 inner = hue * emission * (0.2 + 0.8 * lit);
-    vec3 lightC = (inner + rim) * brightness;
-    float bgDim = 0.78;
-    if (contrast > 0.5) {
-        lightC = separate(lightC + bg * 0.3, behind) - bg * 0.3;
-        bgDim = mix(0.78, 0.5, smoothstep(0.55, 0.85, luma(behind)));
-    }
-    vec3 glassC = bg * bgDim + max(lightC, vec3(0.0));
-    vec3 solidC = mix(vec3(1.0), hue, tintText) * (0.35 + 0.65 * lit) * brightness + inner * 0.4;
-    vec3 body = mix(glassC, solidC, solid);
-    if (contrast > 0.5 && solid > 0.5) body = separate(body, behind);
-    float a = cov * opacity;
-    float combined = a + shadow * (1.0 - a);
-    gl_FragColor = vec4(body * a + g * (1.0 - combined), combined);
-}
-"""
     }
 
     private var progDown = 0
@@ -192,39 +64,6 @@ void main() {
 
     // ---------------------------------------------------------------- 初始化
 
-    private fun compile(type: Int, src: String): Int {
-        val id = GL20.glCreateShader(type)
-        // 和 DeepGlow 一样走 UTF-8 字节缓冲（LWJGL 2 的字符串重载会弄坏非 ASCII 字符）
-        val bytes = src.toByteArray(Charsets.UTF_8)
-        val source = BufferUtils.createByteBuffer(bytes.size)
-        source.put(bytes).flip()
-        GL20.glShaderSource(id, source)
-        GL20.glCompileShader(id)
-        if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            val log = GL20.glGetShaderInfoLog(id, 4096)
-            GL20.glDeleteShader(id)
-            error("Glass text shader compile failed: $log")
-        }
-        return id
-    }
-
-    private fun program(frag: String): Int {
-        val vs = compile(GL20.GL_VERTEX_SHADER, VERT)
-        val fs = compile(GL20.GL_FRAGMENT_SHADER, frag)
-        val p = GL20.glCreateProgram()
-        GL20.glAttachShader(p, vs)
-        GL20.glAttachShader(p, fs)
-        GL20.glLinkProgram(p)
-        GL20.glDeleteShader(vs)
-        GL20.glDeleteShader(fs)
-        if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-            val log = GL20.glGetProgramInfoLog(p, 4096)
-            GL20.glDeleteProgram(p)
-            error("Glass text shader link failed: $log")
-        }
-        return p
-    }
-
     /** 能不能做玻璃：要 GL 3.0 的帧缓冲（液态玻璃本身也要），着色器要编译得过 */
     private fun usable(): Boolean {
         if (failed) return false
@@ -235,10 +74,10 @@ void main() {
         }
         if (progComp != 0) return true
         return try {
-            progDown = program(DOWN)
-            progCopy = program(COPY)
-            progUp = program(UP)
-            progComp = program(COMPOSITE)
+            progDown = LyricProgram.DOWN.link()
+            progCopy = LyricProgram.COPY.link()
+            progUp = LyricProgram.UP.link()
+            progComp = LyricProgram.GLASS.link()
             true
         } catch (e: Throwable) {
             DangoLogger.warn("Glass text disabled: {}", e.toString())
@@ -426,7 +265,7 @@ void main() {
                 up[i].bind()
                 GL11.glDisable(GL11.GL_BLEND)
                 GL20.glUseProgram(progCopy)
-                GL20.glUniform1i(loc(progCopy, "tex"), 0)
+                GL20.glUniform1i(loc(progCopy, "u_Texture"), 0)
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, down[i].texture)
                 quad()
 

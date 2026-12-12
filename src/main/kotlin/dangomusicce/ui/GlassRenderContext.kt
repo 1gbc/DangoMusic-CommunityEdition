@@ -1,10 +1,10 @@
 package dangomusicce.ui
 
+import dangomusicce.client.LegacyClient.mc
 import dangomusicce.gfx.GuiCanvas
 import dangomusicce.gfx.Texture
 import dangomusicce.legacy.LegacyGl
 import dangomusicce.legacy.LegacyTexture
-import dangomusicce.legacy.mc
 import dangomusicce.shader.impls.ui.FontShader
 import dangomusicce.shader.impls.ui.GlassShader
 import dangomusicce.shader.impls.ui.ImageShader

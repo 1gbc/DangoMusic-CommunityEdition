@@ -38,6 +38,9 @@ interface Platform {
     /** 设置对象创建后同步原版按键页面和模组内绑定。 */
     fun syncKeyBindings(bindings: Collection<PlayerKeyBinding>) {}
 
+    /** Snapshot of native modifier assignments for settings export. */
+    fun exportPlayerKeyBindings(): Map<String, String> = emptyMap()
+
     /** 按动作查询原版组合键的修饰键，允许不同动作共用同一个主键。 */
     fun isPlayerKeyModifier(keyCode: Int): Boolean = false
 
@@ -55,6 +58,13 @@ interface Platform {
 
     /** 在游戏画面里：世界已加载，并且没有打开任何界面 */
     val inGame: Boolean
+
+    /** Both a level and the local player exist, including while a screen is open. */
+    val inWorld: Boolean get() = inGame
+
+    /** The dedicated HUD input screen may remain open while draining a release event. */
+    val hudPointerOpen: Boolean get() = false
+    val hudPointerActive: Boolean get() = false
 
     /** 原版主菜单（或其子类）；其他界面不接管播放器打开键。 */
     val inMainMenu: Boolean get() = false

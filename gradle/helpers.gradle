@@ -1,0 +1,57 @@
+// Keep the optional Windows helpers identical in all installable JARs.
+def repo = project(':core').projectDir.parentFile
+def dotnet = providers.gradleProperty('dotnetExecutable').getOrElse('dotnet')
+def helper = { String taskName, String folder, String projectPath, List files ->
+    def source = new File(repo, projectPath)
+    def output = layout.buildDirectory.dir("$folder/publish")
+    def artifacts = layout.buildDirectory.dir("$folder/dotnet-release")
+    def publish = tasks.register("publish$taskName", Exec) {
+        inputs.property 'debugType', 'none'
+        inputs.files fileTree(source.parentFile) { include '*.cs', '*.csproj' }
+        if (folder == 'apple-player') inputs.file new File(repo, 'tools/apple-web-bridge/extension/adapter.js')
+        outputs.dir output
+        commandLine dotnet, 'publish', source.absolutePath, '-c', 'Release', '-r', 'win-x64',
+            '--self-contained', 'false', '-p:EnableWindowsTargeting=true',
+            // No PDB is shipped. Omit the absolute build-machine PDB path from the DLL too.
+            '-p:DebugType=none', '-p:DebugSymbols=false',
+            '--artifacts-path', artifacts.get().asFile.absolutePath, '-o', output.get().asFile.absolutePath
+    }
+    def bundle = tasks.register("bundle$taskName", Zip) {
+        dependsOn publish
+        archiveFileName = 'windows-x64.zip'
+        destinationDirectory = layout.buildDirectory.dir("$folder/bundle")
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+        from(output) { include files }
+        if (folder == 'apple-player') {
+            into('licenses') {
+                from(new File(repo, 'LICENSE')) { rename { 'DangoMusic-GPL-3.0.txt' } }
+                from(new File(repo, 'third-party/webview2')) {
+                    include 'LICENSE.txt', 'NOTICE.txt'
+                    rename { "WebView2-SDK-$it" }
+                }
+            }
+        }
+        doFirst {
+            files.each { name ->
+                if (!output.get().file(name).asFile.isFile()) {
+                    throw new GradleException("Missing $taskName build output: $name")
+                }
+            }
+        }
+    }
+    tasks.named('processResources') {
+        from(bundle) { into "assets/dangomusicce/$folder" }
+    }
+}
+
+helper('ApplePlayer', 'apple-player', 'tools/apple-native-player/AppleNativePlayer.csproj', [
+    'DangoApplePlayer.exe', 'DangoApplePlayer.dll',
+    'DangoApplePlayer.deps.json', 'DangoApplePlayer.runtimeconfig.json',
+    'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll',
+    'WebView2Loader.dll', 'runtimes/win-x64/native/WebView2Loader.dll'
+])
+helper('BilibiliHelper', 'bilibili-live', 'tools/bilibili-live-helper/BilibiliLiveHelper.csproj', [
+    'BilibiliLiveHelper.exe', 'BilibiliLiveHelper.dll',
+    'BilibiliLiveHelper.deps.json', 'BilibiliLiveHelper.runtimeconfig.json'
+])

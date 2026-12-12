@@ -1,7 +1,6 @@
 # DangoMusic Community Edition · Forge 1.18.2
 
-独立的 Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 移植，基于 CE 0.6.7。
-原来的 GTNH 构建保留在仓库根目录，本目录使用自己的 Gradle 8.8 wrapper。
+Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 的独立构建器，使用本目录的 Gradle 8.8 Wrapper。与 GTNH、NeoForge 共用功能代码和版本号。
 
 ## 安装
 
@@ -25,7 +24,7 @@ cd forge-1.18.2
 ./gradlew build
 ```
 
-Windows PowerShell 7，可显式指定本机 JDK：
+Windows 下推荐从仓库根目录运行 `.\Build.ps1 1.18.2`。本目录的兼容入口也可显式指定 JDK。
 
 ```powershell
 ./Build.ps1 -JavaHome 'C:/path/to/jdk-17' -DotnetExecutable 'C:/path/to/dotnet.exe'
@@ -47,7 +46,7 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 
 ## 适配范围
 
-- 保留 CE 0.6.7 的音乐核心、曲库/队列、设置页、中文翻译和多模式歌词，包括重力雨、立体厚度与落地涟漪。
+- 复用公共音乐核心、曲库/队列、设置页、中文翻译和多模式歌词，包括重力雨、立体厚度与落地涟漪。
 - 将 LWJGL 2 输入与固定管线绘制替换为 GLFW / OpenGL 3.2；增加 Mojang/JOML 矩阵转换。
 - 适配屏幕事件、中文输入焦点、动态纹理、Tab 避让、F1 显示策略、HUD 拖动和调试自由视角。
 - 贴墙歌词使用加载中的区块几何、世界深度测试和带深度的发光遮罩。
@@ -55,10 +54,8 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 - 切换房间存储文件时清空内存状态，避免集成服务器在不同存档间继承旧房间。
 - 预览视角保留自己的界面，退出时恢复光标；音频中转在取消、退出或切换存档后丢弃旧下载结果，并校验分片偏移与总长度。
 
-`src/main/kotlin` 下与游戏无关的部分及 `core/` 由构建直接复用；本目录的同名文件只替换需要适配的类。
-`syncSharedSources` 将共享代码复制到构建输出目录，不修改上游源文件。
+跨版本代码和输入输出约定见[多版本开发指南](../docs/MULTIVERSION.md)。本目录只保留 Forge 的入口、事件、按键与图形 API 适配、Tab 列表字段、矩阵转换和网络接入。
 
-现代渲染适配源自同仓库 `port/neoforge-1.21.x` 的提交 `413888bc8b2172b05247ac962b1106d4f45b1d24`，
-再针对 1.18.2 和 CE 0.6.7 调整。原作者、许可证与第三方声明保留，JOML 的 MIT 许可证包含于成品 `META-INF/LICENSE`。
+现代渲染适配源自同仓库 `port/neoforge-1.21.x` 的提交 `413888bc8b2172b05247ac962b1106d4f45b1d24`，再针对 Forge 和 GTNH 行为调整。原作者、许可证与第三方声明保留，JOML 的 MIT 许可证包含于成品 `META-INF/LICENSE`。
 
-验证范围与尚未进行的账号/实机检查见 [VALIDATION.md](VALIDATION.md)。
+以前的实测记录见 [VALIDATION.md](VALIDATION.md)。当前构建的复测步骤见[验证清单](../docs/MULTIVERSION.md#验证)。

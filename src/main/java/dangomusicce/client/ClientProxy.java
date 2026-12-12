@@ -17,7 +17,7 @@ public final class ClientProxy extends CommonProxy {
         super.preInit(event);
         File directory = new File(event.getModConfigurationDirectory(), DangoMusicCE.ID);
         ClientSettings settings = new ClientSettings(directory);
-        ClientMusic.start(directory, settings.initialVolume);
+        LegacyClient.start(directory, settings.initialVolume);
     }
 }
 

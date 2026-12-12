@@ -15,6 +15,7 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.gui.ForgeIngameGui;
+import net.minecraftforge.client.gui.IIngameOverlay;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -65,9 +66,22 @@ public final class DangoMusicForgeClient {
     @SubscribeEvent
     public static void onOverlayPre(RenderGameOverlayEvent.Pre event) {
         if (event.getType() == RenderGameOverlayEvent.ElementType.ALL) ModernDango.beginGuiFrame();
-        if (event instanceof RenderGameOverlayEvent.PreLayer layer &&
-                layer.getOverlay() == ForgeIngameGui.CROSSHAIR_ELEMENT &&
-                ModernDango.isPointerScreenOpen()) event.setCanceled(true);
+        if (!(event instanceof RenderGameOverlayEvent.PreLayer layer)) return;
+        IIngameOverlay overlay = layer.getOverlay();
+        if (overlay == ForgeIngameGui.CROSSHAIR_ELEMENT && ModernDango.isPointerScreenOpen()
+                || ModernDango.previewingHud() && hiddenInPreview(overlay)) {
+            event.setCanceled(true);
+        }
+    }
+
+    private static boolean hiddenInPreview(IIngameOverlay overlay) {
+        return overlay == ForgeIngameGui.HOTBAR_ELEMENT || overlay == ForgeIngameGui.PLAYER_HEALTH_ELEMENT
+            || overlay == ForgeIngameGui.ARMOR_LEVEL_ELEMENT || overlay == ForgeIngameGui.FOOD_LEVEL_ELEMENT
+            || overlay == ForgeIngameGui.EXPERIENCE_BAR_ELEMENT || overlay == ForgeIngameGui.AIR_LEVEL_ELEMENT
+            || overlay == ForgeIngameGui.MOUNT_HEALTH_ELEMENT || overlay == ForgeIngameGui.JUMP_BAR_ELEMENT
+            || overlay == ForgeIngameGui.CROSSHAIR_ELEMENT || overlay == ForgeIngameGui.BOSS_HEALTH_ELEMENT
+            || overlay == ForgeIngameGui.PORTAL_ELEMENT || overlay == ForgeIngameGui.HELMET_ELEMENT
+            || overlay == ForgeIngameGui.CHAT_PANEL_ELEMENT;
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)

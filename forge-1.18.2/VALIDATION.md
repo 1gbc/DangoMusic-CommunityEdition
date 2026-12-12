@@ -1,5 +1,9 @@
 # Forge 1.18.2 Validation
 
+This file records the earlier 0.6.7 port. For the current shared builders, see the
+[verification guide](../docs/MULTIVERSION.md#验证). The PowerShell artifact command now
+delegates to the shared Python 3.11+ verifier.
+
 Target: Minecraft 1.18.2, Forge 40.3.11, Java 17.
 CE baseline: `c1b4aa8d33489fe65f72820b7b8c34651abc5033` (0.6.7).
 

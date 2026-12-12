@@ -1,0 +1,14 @@
+// Both Shadow 8 (Forge) and Shadow 9 (GTNH and NeoForge) expose this DSL.
+// Keep the dev launcher and installable JAR free from host/classpath collisions.
+tasks.matching { it.name == 'shadowJar' || it.name == 'devShadow' }.configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    relocate 'kotlin', 'dangomusicce.shadow.kotlin'
+    relocate 'org.intellij.lang.annotations', 'dangomusicce.shadow.annotations.intellij'
+    relocate 'org.jetbrains.annotations', 'dangomusicce.shadow.annotations.jetbrains'
+    relocate 'javazoom', 'dangomusicce.shadow.javazoom'
+    relocate 'com.jcraft', 'dangomusicce.shadow.jcraft'
+    relocate 'com.google.zxing', 'dangomusicce.shadow.zxing'
+    exclude 'module-info.class', 'META-INF/versions/**', 'META-INF/*.kotlin_module', 'META-INF/maven/**'
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+}

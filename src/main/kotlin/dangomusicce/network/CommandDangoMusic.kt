@@ -14,8 +14,7 @@ class CommandDangoMusic : CommandBase() {
 
     override fun getCommandName(): String = "dangomusic"
 
-    override fun getCommandUsage(sender: ICommandSender?): String =
-        "/dangomusic group create <name> | join <name> | leave [name] | info [name] | status | reload"
+    override fun getCommandUsage(sender: ICommandSender?) = NearbyServer.COMMAND_USAGE
 
     override fun getRequiredPermissionLevel(): Int = 0
 
@@ -41,39 +40,12 @@ class CommandDangoMusic : CommandBase() {
     }
 
     private fun group(sender: ICommandSender, args: Array<String>) {
-        val player = sender as? EntityPlayerMP
+        val player = (sender as? EntityPlayerMP)?.snapshot()
         if (player == null) {
             reply(sender, "该命令只能在游戏内使用")
             return
         }
-        val sub = args.getOrNull(1)?.lowercase() ?: run {
-            reply(sender, getCommandUsage(sender))
-            return
-        }
-        when (sub) {
-            "create" -> {
-                val name = args.getOrNull(2)
-                if (name == null) {
-                    reply(sender, "用法：/dangomusic group create <name>")
-                    return
-                }
-                reply(sender, NearbyServer.groupCreate(player, name) ?: "已创建音乐群组：$name")
-            }
-            "join" -> {
-                val name = args.getOrNull(2)
-                if (name == null) {
-                    reply(sender, "用法：/dangomusic group join <name>")
-                    return
-                }
-                reply(sender, NearbyServer.groupJoin(player, name) ?: "已加入音乐群组：$name")
-            }
-            "leave" -> {
-                val result = NearbyServer.groupLeave(player, args.getOrNull(2))
-                reply(sender, result ?: "你不在音乐群组中")
-            }
-            "info" -> reply(sender, NearbyServer.groupInfo(player, args.getOrNull(2)))
-            else -> reply(sender, getCommandUsage(sender))
-        }
+        reply(sender, NearbyServer.groupCommand(player, args.getOrNull(1).orEmpty(), args.drop(2).joinToString(" ")))
     }
 
     private fun reply(sender: ICommandSender, text: String) {

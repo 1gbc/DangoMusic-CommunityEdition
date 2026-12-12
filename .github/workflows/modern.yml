@@ -1,0 +1,88 @@
+name: Modern Minecraft adapters
+
+on:
+  push:
+    branches: [1.18.2-forge, port/gtnh-1.7.10]
+    paths:
+      - 'forge-1.18.2/**'
+      - 'neoforge-1.21.1/**'
+      - 'modern/**'
+      - 'opengl/**'
+      - 'common/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'LICENSE'
+      - 'third-party/**'
+      - 'core/**'
+      - 'tools/**'
+      - '.github/workflows/modern.yml'
+  pull_request:
+    branches: [port/gtnh-1.7.10]
+    paths:
+      - 'forge-1.18.2/**'
+      - 'neoforge-1.21.1/**'
+      - 'modern/**'
+      - 'opengl/**'
+      - 'common/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'LICENSE'
+      - 'third-party/**'
+      - 'core/**'
+      - 'tools/**'
+      - '.github/workflows/modern.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: forge-1.18.2
+            java: '17'
+            mc: '1.18.2'
+          - project: neoforge-1.21.1
+            java: '21'
+            mc: '1.21.1'
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: gradle
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify shared sources
+        run: python3 ../tools/ci/check_shared_sources.py
+      - name: Build and run regression tests
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+      - name: Verify rendering with Mesa
+        run: xvfb-run -a ./gradlew renderTest --no-daemon
+      - name: Verify mod construction with the loader
+        run: ./gradlew runData --no-daemon
+      - name: Verify installable JAR
+        run: python3 ../tools/ci/verify_artifact.py ${{ matrix.mc }}
+      - name: Keep test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.project }}-test-reports
+          path: |
+            ${{ matrix.project }}/build/reports/tests/
+            ${{ matrix.project }}/build/common/reports/tests/
+            ${{ matrix.project }}/run/data/logs/
