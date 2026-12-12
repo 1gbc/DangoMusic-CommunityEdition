@@ -1,7 +1,5 @@
 package dangomusicce.network
 
-import net.minecraft.commands.CommandSourceStack
-import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.loading.FMLPaths
@@ -36,9 +34,3 @@ object ServerBootstrap {
 }
 
 internal typealias PolicyBuilder = net.neoforged.neoforge.common.ModConfigSpec.Builder
-
-internal object ServerApi {
-    fun dimension(player: ServerPlayer) = player.level().dimension()
-    fun message(player: ServerPlayer, text: String) = player.sendSystemMessage(Component.literal(text))
-    fun success(source: CommandSourceStack, text: String) = source.sendSuccess({ Component.literal(text) }, false)
-}

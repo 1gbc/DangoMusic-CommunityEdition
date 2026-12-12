@@ -2,7 +2,7 @@
 
 DangoMusic Community Edition 是 [DangoMusic](https://github.com/Sorihiko/DangoMusic) 的 Minecraft 多版本移植项目，以 GPL-3.0 发布。提交代码即表示你同意以同一许可证发布你的贡献。
 
-- 以 GTNH 2.9.0 / Minecraft 1.7.10 为功能基线，同时构建 Forge 1.18.2 与 NeoForge 1.21.1
+- 以 GTNH 2.9.0 / Minecraft 1.7.10 为功能基线，同时构建 Forge 1.18.2、Forge 1.20.1 与 NeoForge 1.21.1
 - 新功能优先进入 `core/` 或 `common/`。游戏接入和版本差异的归属见[多版本开发指南](docs/MULTIVERSION.md)
 - 主分支：`port/gtnh-1.7.10`（所有 PR 以此为目标）
 - 许可证：GPL-3.0，见 [LICENSE](LICENSE)
@@ -31,7 +31,7 @@ set TMP=C:\Temp
 
 ## 构建
 
-在 PowerShell 中可用 `.\Build.ps1 1.7.10`、`.\Build.ps1 1.18.2` 或 `.\Build.ps1 1.21.1` 选择构建器。各目标也可以独立使用目录内的 Gradle Wrapper。以下为 GTNH 的入口。
+在 PowerShell 中可用 `.\Build.ps1 1.7.10`、`.\Build.ps1 1.18.2`、`.\Build.ps1 1.20.1` 或 `.\Build.ps1 1.21.1` 选择构建器。各目标也可以独立使用目录内的 Gradle Wrapper。以下为 GTNH 的入口。
 
 ```bash
 # 在仓库根目录
@@ -102,7 +102,7 @@ Refs #42
 
 ## PR 检查清单
 
-- [ ] 运行 `python tools/ci/check_shared_sources.py`。改动共享逻辑时，用三个构建器执行测试，按[验证清单](docs/MULTIVERSION.md#验证)记录结果和未覆盖项。
+- [ ] 运行 `python tools/ci/check_shared_sources.py`。改动共享逻辑时，用所有构建器执行测试，按[验证清单](docs/MULTIVERSION.md#验证)记录结果和未覆盖项。
 
 提交 PR 前自查：
 

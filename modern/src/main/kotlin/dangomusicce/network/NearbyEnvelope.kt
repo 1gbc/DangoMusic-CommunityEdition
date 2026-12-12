@@ -6,7 +6,7 @@ import net.minecraft.resources.ResourceLocation
 
 /** Modern loaders use the same VarInt + length-prefixed UTF-8 framing in both directions. */
 internal object NearbyEnvelope {
-    val channelId: ResourceLocation = ResourceLocation.fromNamespaceAndPath("dangomusicce", "nearby")
+    val channelId: ResourceLocation = requireNotNull(ResourceLocation.tryParse("dangomusicce:nearby"))
 
     fun write(buffer: FriendlyByteBuf, type: Int, json: String) {
         val bytes = json.toByteArray(Charsets.UTF_8)

@@ -1,8 +1,13 @@
 package dangomusicce
 
+import com.mojang.blaze3d.vertex.PoseStack
+import dangomusicce.platform.DanceRender
 import dangomusicce.platform.Fixed
+import dangomusicce.platform.GameMatrix
+import dangomusicce.platform.GameNormal
 import dangomusicce.platform.KeyMap
 import dangomusicce.platform.Keys
+import dangomusicce.platform.McCompat
 import dangomusicce.platform.ModernText
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -18,6 +23,24 @@ class ModernRegressionTest {
         assertEquals(0.25f, Fixed.pose.m32(), 0.00001f)
         ModernText.pop()
         assertEquals(0f, Fixed.pose.m32(), 0.00001f)
+    }
+
+    @Test
+    fun `dance restores the original pose and normal on the same stack entry`() {
+        val stack = PoseStack()
+        stack.scale(0.5f, 2f, 1f)
+        val entry = stack.last()
+        val pose = GameMatrix(entry.pose())
+        val normal = GameNormal(entry.normal())
+
+        DanceRender.squash(stack, 0.8f)
+        assertNotEquals(pose, entry.pose())
+        assertNotEquals(normal, entry.normal())
+        McCompat.restore(entry, pose, normal)
+
+        assertSame(entry, stack.last())
+        assertEquals(pose, entry.pose())
+        assertEquals(normal, entry.normal())
     }
 
     @Test

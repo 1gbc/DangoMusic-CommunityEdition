@@ -11,6 +11,7 @@ plugins {
 group = "dangomusicce"
 base.archivesName.set("dangomusicce")
 apply(from = "../gradle/modern.gradle")
+kotlin.sourceSets.named("main") { kotlin.srcDir("../modern/src/mc120/kotlin") }
 apply(from = "../gradle/helpers.gradle")
 apply(from = "../gradle/shading.gradle")
 val mcVersion = property("minecraft_version").toString()

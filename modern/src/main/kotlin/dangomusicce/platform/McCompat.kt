@@ -2,6 +2,7 @@ package dangomusicce.platform
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.platform.NativeImage
+import com.mojang.blaze3d.systems.RenderSystem
 import dangomusicce.DangoClient
 import dangomusicce.DangoLogger
 import net.minecraft.ChatFormatting
@@ -9,6 +10,7 @@ import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
@@ -148,6 +150,28 @@ internal object McCompat : ClientApi() {
         } finally {
             resetBuffers()
         }
+    }
+
+    fun popScreenProjection() = RenderSystem.restoreProjectionMatrix()
+
+    fun renderMenuBackdrop(parent: Screen?): Boolean {
+        val mc = Minecraft.getInstance()
+        if (mc.level != null || parent !is TitleScreen) return false
+        val panorama = menuPanorama(parent) ?: return false
+        val state = GlState()
+        try {
+            mc.mainRenderTarget.bindWrite(true)
+            Gl.viewport(0, 0, mc.window.width, mc.window.height)
+            Gl.scissor(false)
+            Gl.colorMask(true, true, true, true)
+            Gl.depthTest(false)
+            resetBuffers()
+            renderPanorama(mc, panorama)
+        } finally {
+            state.restore()
+            resetBuffers()
+        }
+        return true
     }
 
     fun mainMenuNowPlaying(graphics: Any) = hudOverlay(graphics, DangoClient::renderMainMenuNowPlaying)

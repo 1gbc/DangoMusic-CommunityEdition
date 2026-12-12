@@ -9,24 +9,26 @@ import net.minecraftforge.network.NetworkDirection
 import net.minecraftforge.network.NetworkEvent
 import net.minecraftforge.network.NetworkRegistry
 import net.minecraftforge.network.PacketDistributor
-import java.util.function.BiConsumer
+import java.util.Optional
 import java.util.function.Supplier
 
 /** Optional play channel: clients may join servers with no DangoMusic installed. */
 object NetworkBootstrap {
+    private val protocol = NearbyProtocol.VERSION.toString()
     private val channel = NetworkRegistry.newSimpleChannel(
         NearbyEnvelope.channelId,
-        { NearbyProtocol.VERSION.toString() },
-        { it == NearbyProtocol.VERSION.toString() || it == NetworkRegistry.ABSENT || it == NetworkRegistry.ACCEPTVANILLA },
-        { it == NearbyProtocol.VERSION.toString() || it == NetworkRegistry.ABSENT || it == NetworkRegistry.ACCEPTVANILLA },
+        { protocol },
+        NetworkRegistry.acceptMissingOr(protocol),
+        NetworkRegistry.acceptMissingOr(protocol),
     )
 
     @JvmStatic
     fun init() {
-        channel.messageBuilder(ToServer::class.java, 0, NetworkDirection.PLAY_TO_SERVER)
-            .encoder(::encodeServer).decoder(::decodeServer).consumer(BiConsumer(::receiveServer)).add()
-        channel.messageBuilder(ToClient::class.java, 1, NetworkDirection.PLAY_TO_CLIENT)
-            .encoder(::encodeClient).decoder(::decodeClient).consumer(BiConsumer(::receiveClient)).add()
+        // Both Forge APIs expose this direction-checked overload. Handlers enqueue on the game thread below.
+        channel.registerMessage(0, ToServer::class.java, ::encodeServer, ::decodeServer, ::receiveServer,
+            Optional.of(NetworkDirection.PLAY_TO_SERVER))
+        channel.registerMessage(1, ToClient::class.java, ::encodeClient, ::decodeClient, ::receiveClient,
+            Optional.of(NetworkDirection.PLAY_TO_CLIENT))
     }
 
     data class ToServer(val type: Int, val json: String)

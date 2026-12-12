@@ -12,7 +12,6 @@ import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderLevelLastEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.gui.ForgeIngameGui;
 import net.minecraftforge.client.gui.IIngameOverlay;
@@ -32,13 +31,8 @@ public final class DangoMusicForgeClient {
                 ModernKeyBindings.register(ClientRegistry::registerKeyBinding);
                 ModernDango.start();
             }));
+        MinecraftForge.EVENT_BUS.register(ForgeClientEvents.class);
         MinecraftForge.EVENT_BUS.register(DangoMusicForgeClient.class);
-    }
-
-    @SubscribeEvent
-    public static void onTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.START) ModernDango.tick();
-        else ModernDango.tickEnd();
     }
 
     @SubscribeEvent
@@ -115,16 +109,6 @@ public final class DangoMusicForgeClient {
             mc.getCameraEntity().getEyePosition(event.getPartialTick()).y;
         ModernDango.worldRenderEnd(event.getPartialTick(), eyeY,
             MatrixCompat.fromGame(event.getPoseStack().last().pose()));
-    }
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onLivingPre(RenderLivingEvent.Pre<?, ?> event) {
-        DanceRender.onLivingPre(event.getEntity(), event.getPoseStack());
-    }
-
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onLivingPost(RenderLivingEvent.Post<?, ?> event) {
-        DanceRender.onLivingPost(event.getEntity());
     }
 
     @SubscribeEvent

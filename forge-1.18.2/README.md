@@ -1,6 +1,6 @@
 # DangoMusic Community Edition · Forge 1.18.2
 
-Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 的独立构建器，使用本目录的 Gradle 8.8 Wrapper。与 GTNH、NeoForge 共用功能代码和版本号。
+Minecraft **1.18.2 / Forge 40.3.11 / Java 17** 的独立构建器，使用本目录的 Gradle 8.8 Wrapper。与 GTNH、Forge 1.20.1 和 NeoForge 共用功能代码和版本号。
 
 ## 安装
 
@@ -54,7 +54,7 @@ Windows 中文路径下，`Build.ps1` 为构建进程选择与 JDK 17 参数文�
 - 切换房间存储文件时清空内存状态，避免集成服务器在不同存档间继承旧房间。
 - 预览视角保留自己的界面，退出时恢复光标；音频中转在取消、退出或切换存档后丢弃旧下载结果，并校验分片偏移与总长度。
 
-跨版本代码和输入输出约定见[多版本开发指南](../docs/MULTIVERSION.md)。本目录只保留 Forge 的入口、事件、按键与图形 API 适配、Tab 列表字段、矩阵转换和网络接入。
+跨版本代码和输入输出约定见[多版本开发指南](../docs/MULTIVERSION.md)。本目录保留 1.18.2 特有的客户端事件、按键注册、图形 API、Tab 名单、矩阵转换及服务端消息适配。Forge 入口、网络与服务端事件在 `forge/` 中与 Forge 1.20.1 共用。
 
 现代渲染适配源自同仓库 `port/neoforge-1.21.x` 的提交 `413888bc8b2172b05247ac962b1106d4f45b1d24`，再针对 Forge 和 GTNH 行为调整。原作者、许可证与第三方声明保留，JOML 的 MIT 许可证包含于成品 `META-INF/LICENSE`。
 

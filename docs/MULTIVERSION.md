@@ -1,6 +1,6 @@
 # 多版本开发与构建
 
-功能以 GTNH 1.7.10 为基线。三个构建器从同一工作目录读取源码，分别使用自己的 Gradle Wrapper、JDK 和映射。开发功能时只改它所属的模块，构建目标时无需切分支、复制目录或合并其他版本的提交。
+功能以 GTNH 1.7.10 为基线。四个构建器从同一工作目录读取源码，分别使用自己的 Gradle Wrapper、JDK 和映射。开发功能时只改它所属的模块，构建目标时无需切分支、复制目录或合并其他版本的提交。
 
 ## 选一个版本构建
 
@@ -8,14 +8,16 @@
 |---|---|---|---|
 | GTNH 1.7.10 · Forge 10.13.4.1614 | 仓库根目录 | JDK 25 / 8 | `dangomusicce-<version>.jar` |
 | [Forge 1.18.2](../forge-1.18.2/README.md) · 40.3.11 | `forge-1.18.2/` | JDK 17 / 17 | `dangomusicce-<version>-1.18.2-forge.jar` |
+| [Forge 1.20.1](../forge-1.20.1/README.md) · 47.4.16 | `forge-1.20.1/` | JDK 17 / 17 | `dangomusicce-<version>-1.20.1-forge.jar` |
 | [NeoForge 1.21.1](../neoforge-1.21.1/README.md) · 21.1.172 | `neoforge-1.21.1/` | JDK 21 / 21 | `dangomusicce-<version>+1.21.1-neoforge.jar` |
 
-所有版本需要 .NET 8 SDK 来打包 Windows 助手。三套构建共用根目录 `build.gradle.kts` 的 `version`。每次选一个命令即可。`-dev`、`-dev-shadow`、`-sources` 等包不能当作成品安装。
+所有版本需要 .NET 8 SDK 来打包 Windows 助手。各构建器共用根目录 `build.gradle.kts` 的 `version`。每次选一个命令即可。`-dev`、`-dev-shadow`、`-sources` 等包不能当作成品安装。
 
 ```powershell
 # 在仓库根目录运行
 .\Build.ps1 1.7.10
 .\Build.ps1 1.18.2
+.\Build.ps1 1.20.1
 .\Build.ps1 1.21.1
 ```
 
@@ -31,7 +33,7 @@ PowerShell 入口根据版本选用对应的 Wrapper。可以传 `-JavaHome`、`
 }
 ```
 
-首次构建需下载依赖。`-ProxyPort <端口>` 仅给本次 Gradle 进程设置本机 HTTP/HTTPS 代理。`-Offline` 让 Gradle 使用已有依赖缓存，并在 Forge 1.18.2 跳过启动时的远程仓库连通性检查。首次使用的 Wrapper 分发包和 .NET 依赖仍须提前准备。`runData`、`runClient` 可能需要额外的游戏资源，NeoForge 可先执行 `downloadAssets`。
+首次构建需下载依赖。`-ProxyPort <端口>` 仅给本次 Gradle 进程设置本机 HTTP/HTTPS 代理。`-Offline` 让 Gradle 使用已有依赖缓存，并在两个 Forge 构建器中跳过启动时的远程仓库连通性检查。首次使用的 Wrapper 分发包和 .NET 依赖仍须提前准备。`runData`、`runClient` 可能需要额外的游戏资源，NeoForge 可先执行 `downloadAssets`。
 
 也可以直接在表中对应目录运行 `./gradlew build` 或 `.\gradlew.bat build`。在运行前选好该目标的 JDK。根目录的 Wrapper 只负责 GTNH。若 .NET SDK 不在 PATH 中，可通过 `-PdotnetExecutable=<路径>` 指定。
 
@@ -42,11 +44,13 @@ PowerShell 入口根据版本选用对应的 Wrapper。可以传 `-JavaHome`、`
 | 音源、曲库、播放器、音频、配置、按键定义、协议数据结构 | `core/src/main/` | 不依赖 Minecraft、加载器或图形库 |
 | 播放器页面、字体缓存、歌词算法、HUD、手势、房间规则、附近共享和中转 | `common/src/main/` | 只使用 `core` 和抽象接口，保持 Java 8 可运行 |
 | 着色器、连续圆角、参数绑定和程序注册 | `opengl/src/main/` | 共用 LWJGL 2 和 3 都提供的 GL 接口，差异封装在各后端的 `ShaderApi` |
-| 两个现代版本共用的 GLFW、OpenGL、屏幕、世界查询、Brigadier 命令和封包 | `modern/src/main/` | 使用共通的游戏 API，加载器差异留给目标适配器 |
+| 三个现代版本共用的 GLFW、OpenGL、屏幕、世界查询、Brigadier 命令和封包 | `modern/src/main/` | 使用共通的游戏 API，加载器差异留给目标适配器 |
+| 1.20.1 和 1.21.1 共用的 GuiGraphics、JOML、字体批次、服务端消息 | `modern/src/mc120/` | 构建器按 API 兼容性显式引入，不依赖加载器 |
+| 1.18.2 和 1.20.1 的 Forge 入口、通道注册、服务端事件、组合键与 Tab 测量 | `forge/src/main/` | 由 `gradle/forge.gradle` 加入两个 Forge 构建器 |
 | GTNH 游戏事件、旧版 GL、输入、配置和消息 | `src/main/` | 仅 1.7.10 编译 |
-| 现代版本事件、按键类型、矩阵与文本 API、Tab 列表、配置及数据包注册 | 各目标目录的 `src/main/` | 只在对应构建器中编译 |
+| 各目标特有的事件、按键注册、图形 API、Tab 名单及网络差异 | 各目标目录的 `src/main/` | 只在对应构建器中编译 |
 
-`:common` 依赖 `:core`，两个模块有各自的编译类路径。`opengl/` 由三个构建器直接编译，`modern/` 由两个现代构建器直接编译。各目标把模块、Kotlin 运行库和音频依赖装进成品。`gradle/shading.gradle` 管理库重定位，`gradle/helpers.gradle` 管理两份 Windows 助手，`gradle/modern.gradle` 管理高版本共用源码和验证任务。构建输出按目标隔离。
+`:common` 依赖 `:core`，两个模块有各自的编译类路径。`opengl/` 由四个构建器直接编译，`modern/src/main/` 由三个现代构建器直接编译。Forge 1.18.2 额外打包并重定位 JOML，Forge 1.20.1 和 NeoForge 1.21.1 使用游戏提供的 JOML。各目标把模块、Kotlin 运行库和音频依赖装进成品。`gradle/shading.gradle` 管理库重定位，`gradle/helpers.gradle` 管理两份 Windows 助手，`gradle/modern.gradle` 管理高版本共用源码和验证任务。构建输出按目标隔离。
 
 ### 例子
 
@@ -59,7 +63,7 @@ PowerShell 入口根据版本选用对应的 Wrapper。可以传 `-JavaHome`、`
 
 ### 联机边界
 
-三端共用消息含义、UTF-8 大小限制、房间状态和中转策略。1.7.10 保持固定宽度消息头，1.18.2 使用 Forge SimpleChannel，1.21.1 使用可选的 NeoForge 自定义数据包。联机双方仍需满足游戏及加载器自身的版本要求。
+四个版本共用消息含义、UTF-8 大小限制、房间状态和中转策略。1.7.10 保持固定宽度消息头，1.18.2 与 1.20.1 使用可选的 Forge SimpleChannel，1.21.1 使用可选的 NeoForge 自定义数据包。联机双方仍需满足游戏及加载器自身的版本要求。
 
 | 游戏环境 | 服务端配置 | 房间文件 |
 |---|---|---|
@@ -76,6 +80,7 @@ PowerShell 入口根据版本选用对应的 Wrapper。可以传 `-JavaHome`、`
 python tools/ci/check_shared_sources.py
 .\Build.ps1 1.7.10 -Tasks build,regressionTest,renderTest
 .\Build.ps1 1.18.2 -Tasks build,renderTest,runData
+.\Build.ps1 1.20.1 -Tasks build,renderTest,runData
 .\Build.ps1 1.21.1 -Tasks build,renderTest,runData
 python tools/ci/verify_artifact.py
 ```
@@ -90,5 +95,5 @@ python tools/ci/verify_artifact.py
 
 1. 新建目标目录，确定对应的 JDK、Wrapper、游戏依赖、映射和加载器元数据。用该目录的 settings 引入现有 `../core`、`../common`，按目标声明 `targetJvm` 及宿主库版本。
 2. 若沿用现代渲染后端，应用 `../gradle/modern.gradle`，配置 `lwjglVersion`、`glslVersion=150` 和 `jsonKeyNames=true`。复用助手和重定位脚本，按宿主决定是否额外内置 JOML。保持游戏、加载器类和原生库由宿主提供。
-3. 实现入口和实际不同的 API。参考临近版本的 `ClientApi`、`TabListApi`、`NetworkBootstrap` 和 `ServerBootstrap`。只把确有共性的差异上移，避免在业务逻辑中判断游戏版本。
+3. 按目标选择可复用的接入代码。例如 Forge 1.20.1 通过 `gradle/forge.gradle` 引入 Forge 事件和网络，同时引入 `modern/src/mc120/kotlin`，只需为输入与渲染事件、屏幕回调和 Tab 名单补充版本差异。参考临近版本的 `ClientApi`、`TabListApi`、`NetworkBootstrap` 和 `ServerBootstrap`。只把确有共性的差异上移，避免在业务逻辑中判断游戏版本。
 4. 在 `Build.ps1`、`tools/ci/check_shared_sources.py`、`tools/ci/verify_artifact.py` 和对应的 CI 矩阵中登记目标。对照 1.7.10 行为运行回归和实机验收。

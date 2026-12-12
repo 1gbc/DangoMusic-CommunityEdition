@@ -17,12 +17,15 @@ from release_layout import MOD_ID, check_packaged_resources
 TARGETS = {
     "1.7.10": (".", "", 8, "mcmod.info", "DangoMusicCE", "legacy"),
     "1.18.2": ("forge-1.18.2", "-1.18.2-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
+    "1.20.1": ("forge-1.20.1", "-1.20.1-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
     "1.21.1": ("neoforge-1.21.1", "+1.21.1-neoforge", 21, "META-INF/neoforge.mods.toml",
                "neoforge/DangoMusicNeoForge", "platform"),
 }
+PACK_FORMATS = {"1.18.2": 8, "1.20.1": 15, "1.21.1": 34}
 FOREIGN = {
     "1.7.10": (b"net/neoforged/", b"org/joml/", b"org/lwjgl/glfw/"),
     "1.18.2": (b"cpw/mods/fml/", b"net/neoforged/", b"org/lwjgl/input/"),
+    "1.20.1": (b"cpw/mods/fml/", b"net/neoforged/", b"org/lwjgl/input/"),
     "1.21.1": (b"cpw/mods/fml/", b"net/minecraftforge/", b"org/lwjgl/input/"),
 }
 SHARED = (
@@ -52,9 +55,13 @@ def check_metadata(jar, target, version, descriptor):
         config = tomllib.loads(text)
         info = config["mods"][0]
         dependencies = {dep["modId"]: dep for dep in config["dependencies"][MOD_ID]}
-        loader = "forge" if target == "1.18.2" else "neoforge"
+        loader = "forge" if descriptor == "META-INF/mods.toml" else "neoforge"
         if loader not in dependencies or not dependencies["minecraft"]["versionRange"].startswith(f"[{target},"):
             raise ValueError("Wrong loader or Minecraft version range")
+        if loader == "forge" and info.get("displayTest") != "IGNORE_ALL_VERSION":
+            raise ValueError("Forge must allow connections without the optional music channel")
+        if json.loads(jar.read("pack.mcmeta"))["pack"]["pack_format"] != PACK_FORMATS[target]:
+            raise ValueError(f"Wrong resource pack format for Minecraft {target}")
         identity = info["modId"], info["version"], target
     if identity != (MOD_ID, version, target) or version.encode() not in jar.read(f"{MOD_ID}/BuildInfo.class"):
         raise ValueError(f"Wrong version or mod identifier: {identity}")
@@ -113,6 +120,16 @@ def verify(target, version, path=None):
         required = {f"{MOD_ID}/{cls}.class" for cls in classes}
         required.update(ASSETS + item for item in ("lang/zh_cn.tsv", "icon.png", "fonts/Inter-Regular-cut.ttf",
                                                    "shaders/ui/shape.frag", "shaders/ui/font.vert"))
+        if descriptor == "META-INF/mods.toml":
+            required.update(f"{MOD_ID}/forge/{name}.class" for name in ("DangoMusicForgeClient", "ForgeClientEvents"))
+            # The development shadow JAR also contains all assets, but keeps Mojang method names.
+            client = jar.read(f"{MOD_ID}/forge/DangoMusicForgeClient.class")
+            if not re.search(rb"m_[0-9]+_", client):
+                raise ValueError("Forge client is missing SRG method references. Verify the reobfuscated JAR.")
+        if target in ("1.20.1", "1.21.1"):
+            required.add(f"{MOD_ID}/platform/GuiGraphicsApi.class")
+            if any(name.startswith(f"{MOD_ID}/shadow/joml/") for name in names):
+                raise ValueError(f"Minecraft {target} already supplies JOML")
         if target == "1.18.2":
             required.update(("META-INF/LICENSE", f"{MOD_ID}/shadow/joml/Matrix4f.class"))
         elif target == "1.21.1":

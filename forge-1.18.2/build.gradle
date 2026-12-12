@@ -7,81 +7,8 @@ plugins {
     id 'com.github.johnrengelman.shadow' version '8.1.1'
 }
 
-group = 'dangomusicce'
-apply from: '../gradle/modern.gradle'
-base.archivesName = 'dangomusicce'
-
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 
-// Launch a single relocated mod. Forge's module layer cannot see libraries that
-// are only present on Gradle's classpath. Keep development names until reobf.
-sourceSets { devMod }
-minecraft {
-    mappings channel: 'official', version: '1.18.2'
-    runs {
-        configureEach {
-            mods { dangomusicce { source sourceSets.devMod } }
-            jvmArgs '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.encoding=UTF-8'
-        }
-        client {
-            workingDirectory project.file('run/client')
-        }
-        server {
-            workingDirectory project.file('run/server')
-            args '--nogui'
-        }
-        data {
-            workingDirectory project.file('run/data')
-            args '--mod', 'dangomusicce', '--output', layout.buildDirectory.dir('generated/data').get().asFile.absolutePath
-        }
-    }
-}
-
-repositories {
-    mavenCentral()
-    maven { url = 'https://libraries.minecraft.net' }
-}
-
-configurations {
-    shade
-    implementation.extendsFrom shade
-}
-
-dependencies {
-    minecraft 'net.minecraftforge:forge:1.18.2-40.3.11'
-    shade project(':common')
-    shade 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
-    shade 'org.joml:joml:1.10.5'
-}
-
-// Include ForgeGradle's MCP mappings and game runtime but not a second set of bundled libraries.
-sourceSets.devMod.runtimeClasspath += configurations.runtimeClasspath - configurations.shade
-
-tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
-tasks.withType(ProcessResources).configureEach { filteringCharset = 'UTF-8' }
-tasks.processResources {
-    inputs.property 'version', project.version
-    filesMatching('META-INF/mods.toml') { expand version: project.version }
-}
-apply from: '../gradle/helpers.gradle'
-apply from: '../gradle/shading.gradle'
-
-tasks.jar { archiveClassifier = 'dev' }
-tasks.withType(ShadowJar).configureEach {
-    configurations = [project.configurations.shade]
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    relocate 'org.joml', 'dangomusicce.shadow.joml'
-}
-tasks.named('shadowJar') { archiveClassifier = '1.18.2-forge' }
-def devShadow = tasks.register('devShadow', ShadowJar) {
-    from sourceSets.main.output
-    archiveClassifier = 'dev-shadow'
-    destinationDirectory = layout.buildDirectory.dir('dev')
-}
-tasks.named('processDevModResources') {
-    from(devShadow.flatMap { it.archiveFile }.map { zipTree(it) })
-}
-reobf { shadowJar {} }
-tasks.shadowJar.finalizedBy 'reobfShadowJar'
-tasks.assemble.dependsOn 'shadowJar'
+tasks.register('devShadow', ShadowJar)
+apply from: '../gradle/forge.gradle'

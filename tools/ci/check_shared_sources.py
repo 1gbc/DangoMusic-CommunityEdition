@@ -6,7 +6,13 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 PURE = ("core", "common")
-ADAPTERS = (".", "forge-1.18.2", "neoforge-1.21.1")
+# List only additional source sets compiled by each game adapter.
+ADAPTERS = {
+    ".": (),
+    "forge-1.18.2": ("modern", "forge"),
+    "forge-1.20.1": ("modern", "modern/src/mc120", "forge"),
+    "neoforge-1.21.1": ("modern", "modern/src/mc120"),
+}
 LOADER = r"(?:cpw[./]mods|net[./](?:minecraftforge|neoforged)|serverutils|lwjgl3ify)"
 GAME = r"(?:net[./]minecraft|com[./]mojang|org[./](?:lwjgl|joml)|io[./]netty)"
 EXCLUDED = {
@@ -14,11 +20,13 @@ EXCLUDED = {
     "common": re.compile(rf"\b(?:{LOADER}|{GAME})[./]"),
     "opengl": re.compile(rf"\b(?:{LOADER}|net[./]minecraft|com[./]mojang|org[./]joml|io[./]netty|org[./]lwjgl[./](?:input|util|glfw))[./]"),
     "modern": re.compile(rf"\b{LOADER}[./]"),
+    "modern/src/mc120": re.compile(rf"\b{LOADER}[./]"),
+    "forge": re.compile(r"\b(?:cpw[./]mods|net[./]neoforged|serverutils|lwjgl3ify)[./]"),
 }
 
 
 def sources(module):
-    main = ROOT / module / "src/main"
+    main = ROOT / module if "/src/" in module else ROOT / module / "src/main"
     return sorted(p for lang in ("java", "kotlin") for p in (main / lang).rglob("*")
                   if p.suffix in (".kt", ".java"))
 
@@ -26,7 +34,7 @@ def sources(module):
 def main():
     errors = []
     modules = {}
-    for name in (*PURE, "opengl", "modern", *ADAPTERS):
+    for name in (*EXCLUDED, *ADAPTERS):
         files = sources(name)
         if not files:
             errors.append(f"No production sources in {name}")
@@ -48,8 +56,8 @@ def main():
                         errors.append(f"{relative}:{number}: platform reference in {name}: {line.strip()}")
         print(f"{name if name != '.' else 'gtnh-1.7.10'}: {len(files)} production source files")
 
-    for adapter in ADAPTERS:
-        included = PURE + ("opengl",) + (() if adapter == "." else ("modern",)) + (adapter,)
+    for adapter, shared in ADAPTERS.items():
+        included = (*PURE, "opengl", *shared, adapter)
         seen = {}
         for module in included:
             for key, path in modules[module]:

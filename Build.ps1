@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('1.7.10', '1.18.2', '1.21.1')]
+    [ValidateSet('1.7.10', '1.18.2', '1.20.1', '1.21.1')]
     [string]$Target,
     [string[]]$Tasks = @('build'),
     [string]$JavaHome,
@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $builder = @{
     '1.7.10' = @{Directory = '.'; Jdk = '25'}
     '1.18.2' = @{Directory = 'forge-1.18.2'; Jdk = '17'}
+    '1.20.1' = @{Directory = 'forge-1.20.1'; Jdk = '17'}
     '1.21.1' = @{Directory = 'neoforge-1.21.1'; Jdk = '21'}
 }[$Target]
 $directory = Join-Path $PSScriptRoot $builder.Directory
@@ -58,7 +59,7 @@ if ($Offline) {
     $launcher += '--offline'
     # ForgeGradle checks two remote repositories at startup even in offline mode.
     # Skip only this preflight when Gradle cannot fetch dependencies.
-    if ($Target -eq '1.18.2') { $launcher += '-Dnet.minecraftforge.gradle.check.certs=false' }
+    if ($Target -in '1.18.2', '1.20.1') { $launcher += '-Dnet.minecraftforge.gradle.check.certs=false' }
 }
 
 Push-Location -LiteralPath $directory
