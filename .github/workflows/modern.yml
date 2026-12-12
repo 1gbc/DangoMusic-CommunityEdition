@@ -2,7 +2,7 @@ name: Modern Minecraft adapters
 
 on:
   push:
-    branches: [1.18.2-forge, port/gtnh-1.7.10]
+    branches: [1.18.2-forge, refactor/shared-mc-adapters]
     paths:
       - 'forge/**'
       - 'forge-1.18.2/**'
@@ -19,7 +19,7 @@ on:
       - 'tools/**'
       - '.github/workflows/modern.yml'
   pull_request:
-    branches: [port/gtnh-1.7.10]
+    branches: [refactor/shared-mc-adapters]
     paths:
       - 'forge/**'
       - 'forge-1.18.2/**'

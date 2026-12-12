@@ -4,7 +4,7 @@ DangoMusic Community Edition 是 [DangoMusic](https://github.com/Sorihiko/DangoM
 
 - 以 GTNH 2.9.0 / Minecraft 1.7.10 为功能基线，同时构建 Forge 1.18.2、Forge 1.20.1 与 NeoForge 1.21.1
 - 新功能优先进入 `core/` 或 `common/`。游戏接入和版本差异的归属见[多版本开发指南](docs/MULTIVERSION.md)
-- 主分支：`port/gtnh-1.7.10`（所有 PR 以此为目标）
+- 所有版本共用开发主线 [`refactor/shared-mc-adapters`](https://github.com/1gbc/DangoMusic-CommunityEdition/tree/refactor/shared-mc-adapters)。发起 PR 时请将目标分支设为该分支。
 - 许可证：GPL-3.0，见 [LICENSE](LICENSE)
 
 ## GTNH 环境要求
@@ -65,7 +65,7 @@ gradlew.bat build
 
 ## 分支命名
 
-从 `port/gtnh-1.7.10` 拉分支，使用小写英文和连字符：
+从 `refactor/shared-mc-adapters` 拉分支，使用小写英文和连字符：
 
 - `feat/<简短描述>`：新功能
 - `fix/<简短描述>`：缺陷修复
@@ -75,7 +75,7 @@ gradlew.bat build
 - `test/<简短描述>`：测试
 - `chore/<简短描述>`：杂项、构建、CI
 
-一个分支只做一件事。不要直接改 `port/gtnh-1.7.10`，也不要新建 `main` / `dev` 作为长期分支。
+一个分支只做一件事。不要直接改 `refactor/shared-mc-adapters`，也不要新建 `main` / `dev` 作为长期分支。
 
 ## 提交规范
 
@@ -127,7 +127,7 @@ PR 保持在可评审的规模；超过约 1000 行时建议拆分。评审开�
 - **正式大版本**的版本号由项目维护者确定。GitHub Releases 仅用于确认发布的正式小版本和大版本，上传对应源码版本的可安装 JAR 和更新说明。
 - **开发版留在本地**。每轮开发版在本地更新 `build.gradle.kts` 并构建验证。开发迭代无需逐版推送，不创建 GitHub 开发版标签、Release 或预发布，也不上传开发版 JAR。
 
-GitHub Actions 在 PR 和默认分支更新时使用提交中已有的版本号运行检查和构建。正式版本号对应的构建可从 Actions 的 `dangomusicce-jars` 下载。正式发布前核对 Git 标签、Gradle 版本号、JAR 和更新说明对应同一版源码。
+GitHub Actions 在公共分支收到推送或 PR 时，使用提交中已有的版本号运行检查和构建。正式版本号对应的构建可从 Actions 的 `dangomusicce-jars` 下载。正式发布前核对 Git 标签、Gradle 版本号、JAR 和更新说明对应同一版源码。
 
 ## 安全与敏感数据
 
@@ -139,7 +139,7 @@ GitHub Actions 在 PR 和默认分支更新时使用提交中已有的版本号�
 
 以下设置需要仓库 owner/admin 在 GitHub 网页端开启（贡献者无权限修改）：
 
-- [ ] `port/gtnh-1.7.10` 要求 PR 后才能合并
+- [ ] `refactor/shared-mc-adapters` 要求 PR 后才能合并
 - [ ] 要求 CI（`.github/workflows/build.yml`）通过
 - [ ] 要求对话解决后再合并
 - [ ] 禁止 force push

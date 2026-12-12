@@ -3,10 +3,10 @@ name: Build
 on:
   push:
     branches:
-      - port/gtnh-1.7.10
+      - refactor/shared-mc-adapters
   pull_request:
     branches:
-      - port/gtnh-1.7.10
+      - refactor/shared-mc-adapters
 
 permissions:
   contents: read
