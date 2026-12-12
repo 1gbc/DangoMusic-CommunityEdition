@@ -80,6 +80,9 @@ jobs:
           ./gradlew build --no-daemon
       - name: Verify rendering with Mesa
         run: xvfb-run -a ./gradlew renderTest --no-daemon
+      - name: Prepare Minecraft assets for NeoForge data generation
+        if: matrix.project == 'neoforge-1.21.1'
+        run: ./gradlew downloadAssets --no-daemon
       - name: Verify mod construction with the loader
         run: ./gradlew runData --no-daemon
       - name: Verify installable JAR
