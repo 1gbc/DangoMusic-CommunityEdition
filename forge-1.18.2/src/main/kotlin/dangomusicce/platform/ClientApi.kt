@@ -61,13 +61,13 @@ internal open class ClientApi : ForgeClientApi {
         buffers.endBatch()
     }
 
-    fun drawTexts(items: List<VanillaText>) {
+    fun drawTexts(items: List<VanillaText>, depthTested: Boolean) {
         val mc = Minecraft.getInstance()
         val buffers = mc.renderBuffers().bufferSource()
         for (t in items) {
             mc.font.drawInBatch(
                 t.text, t.x, t.y, t.argb, false, MatrixCompat.toGame(t.pose), buffers,
-                true, 0, LightTexture.FULL_BRIGHT,
+                !depthTested, 0, LightTexture.FULL_BRIGHT,
             )
         }
         BufferUploader.reset()

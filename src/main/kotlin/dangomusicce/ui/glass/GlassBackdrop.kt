@@ -13,6 +13,7 @@ import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
 
 import java.nio.ByteBuffer
+import java.nio.IntBuffer
 
 /**
  * 液态玻璃的"背后世界"：每帧把当前画面拷贝下来，生成两级模糊纹理。
@@ -43,9 +44,12 @@ class GlassBackdrop {
         private set
 
     /** [frost] = false：不做重度模糊那一级（玻璃字只用清晰和轻度模糊两张，省几次渲染） */
-    fun capture(frost: Boolean = true) {
-        val w = mc.displayWidth
-        val h = mc.displayHeight
+    fun capture(frost: Boolean = true, viewport: IntBuffer? = null) {
+        // World effects must sample the same viewport as their depth mask, even at a custom render scale.
+        val x = viewport?.get(0) ?: 0
+        val y = viewport?.get(1) ?: 0
+        val w = viewport?.get(2) ?: mc.displayWidth
+        val h = viewport?.get(3) ?: mc.displayHeight
         if (w <= 0 || h <= 0) return
 
         val previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING)
@@ -61,7 +65,7 @@ class GlassBackdrop {
 
             GL13.glActiveTexture(GL13.GL_TEXTURE0)
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, captureTexture)
-            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h)
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, w, h)
 
             GL11.glDisable(GL11.GL_BLEND)
             GL11.glDisable(GL11.GL_DEPTH_TEST)

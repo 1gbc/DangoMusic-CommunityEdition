@@ -81,8 +81,8 @@ Required while Stay on screen is enabled	「保持在屏幕内」开启时强制
 Lyrics glide back into view when you turn away, so they never leave the screen	转动视角时，歌词平滑移回屏幕内
 Above ground	保持离地
 Lyrics never appear below your eyes, so they don't sink into the ground	避免歌词过低或沉入地面
-Avoid blocks	避让方块
-Lyrics move in front of walls, leaves and the ground instead of going through them	歌词遇到墙、树叶或地面时停在方块前面，不再穿进去
+Respect entity and block occlusion	不穿透实体和方块
+Players, mobs and blocks in front hide only the parts of the lyrics and glow they cover. Turn off to keep lyrics visible through walls.	前方的玩家、生物和方块会挡住对应位置的歌词和光晕。关闭后，隔着墙也能看到整句。
 Spread	分布范围
 How far left or right each line can appear (degrees)	每句歌词的左右偏移范围（度）
 Simultaneous lyric lines	同时显示句数

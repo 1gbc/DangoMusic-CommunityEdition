@@ -7,10 +7,10 @@ import dangomusicce.platform.GlState
 import dangomusicce.platform.Imm
 import dangomusicce.platform.McCompat
 import dangomusicce.platform.ModernGfx
+import dangomusicce.shader.LyricDepth
 import dangomusicce.shader.LyricProgram
 import dangomusicce.ui.glass.GlassBackdrop
 import dangomusicce.ui.glass.GlassTarget
-import net.minecraft.client.Minecraft
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL13
@@ -26,11 +26,11 @@ class ContrastLayer : ContrastPass {
     private var program = 0
     private var locMask = -1
     private var locScene = -1
-    private var locScreen = -1
     private var failed = false
 
     private val backdrop by lazy { GlassBackdrop() }
     private val mask = GlassTarget()
+    private val depth = LyricDepth()
 
     private var savedDrawFbo = 0
     private var savedReadFbo = 0
@@ -47,7 +47,6 @@ class ContrastLayer : ContrastPass {
             program = p
             locMask = GL20.glGetUniformLocation(p, "mask")
             locScene = GL20.glGetUniformLocation(p, "scene")
-            locScreen = GL20.glGetUniformLocation(p, "screen")
             true
         } catch (e: Throwable) {
             DangoLogger.warn("Auto contrast disabled: {}", e.toString())
@@ -56,25 +55,31 @@ class ContrastLayer : ContrastPass {
         }
     }
 
-    override fun begin(): Boolean {
+    override fun begin(): Boolean = begin(false)
+    override fun beginDepthTested(): Boolean = begin(true)
+
+    private fun begin(occlude: Boolean): Boolean {
         if (active || !usable()) return false
-        val window = Minecraft.getInstance().window
-        val w = window.width
-        val h = window.height
-        if (w <= 0 || h <= 0) return false
         Imm.flush()
         Gl.forget()
         savedDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)
         savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)
         savedViewport.clear()
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, savedViewport)
+        val w = savedViewport[2]
+        val h = savedViewport[3]
+        if (w <= 0 || h <= 0) return false
         premultiplied = Gl.premultipliedTarget
         return try {
-            backdrop.capture(frost = false)
+            backdrop.capture(fromDrawTarget = true, frost = false, viewport = savedViewport)
             val prevTex = Gl.currentTexture()
             mask.ensure(w, h)
             Gl.bindTexture(prevTex)
             McCompat.bindFramebuffer(GL30.GL_FRAMEBUFFER, mask.fbo)
+            if (occlude && !depth.copyFrom(savedDrawFbo, savedViewport, w, h)) {
+                restoreScene()
+                return false
+            }
             Gl.viewport(0, 0, mask.width, mask.height)
             Gl.scissor(false)
             Gl.colorMask(true, true, true, true)
@@ -91,9 +96,7 @@ class ContrastLayer : ContrastPass {
             failed = true
             ModernGfx.accumulateAlpha = false
             Gl.forget()
-            McCompat.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, savedDrawFbo)
-            McCompat.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
-            restoreViewport()
+            restoreScene()
             false
         }
     }
@@ -104,9 +107,7 @@ class ContrastLayer : ContrastPass {
         // 切回原帧缓冲之前先把攒着的字形和原版像素字刷进 mask FBO
         Imm.flush()
         ModernGfx.accumulateAlpha = false
-        McCompat.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, savedDrawFbo)
-        McCompat.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
-        restoreViewport()
+        restoreScene()
         val state = GlState()
         try {
             Gl.depthTest(false)
@@ -124,7 +125,6 @@ class ContrastLayer : ContrastPass {
             GL20.glUseProgram(program)
             GL20.glUniform1i(locMask, 0)
             GL20.glUniform1i(locScene, 1)
-            GL20.glUniform2f(locScreen, mask.width.toFloat(), mask.height.toFloat())
             Gl.activeTexture(GL13.GL_TEXTURE1)
             Gl.bindTexture(backdrop.softTexture)
             Gl.activeTexture(GL13.GL_TEXTURE0)
@@ -146,7 +146,9 @@ class ContrastLayer : ContrastPass {
         }
     }
 
-    private fun restoreViewport() {
+    private fun restoreScene() {
+        McCompat.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, savedDrawFbo)
+        McCompat.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
         Gl.viewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
     }
 }

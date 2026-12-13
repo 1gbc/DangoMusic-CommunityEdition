@@ -11,6 +11,8 @@ import kotlin.math.sqrt
 class WorldLyricCamera(view: LyricMatrix, private val projection: LyricMatrix) {
     private val cameraToWorld = if (projection.finite()) view.inverse() else null
     private val viewProjection = projection * view
+    // In legacy third person the eye translation is part of the view matrix.
+    internal val eyeOffset get() = cameraToWorld?.let { toWorld(it, 0f, 0f, 0f) }
     internal val angles = ViewAngles.fromViewBack(
         view[0, 2].toDouble(), view[1, 2].toDouble(), view[2, 2].toDouble(), view[0, 0].toDouble(), view[2, 0].toDouble(),
     )

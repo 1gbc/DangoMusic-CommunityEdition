@@ -13,6 +13,7 @@ import org.lwjgl.opengl.GL12
 import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL30
 import java.nio.ByteBuffer
+import java.nio.IntBuffer
 
 /**
  * 液态玻璃的"背后世界"：每帧把当前画面拷贝下来，生成两级模糊纹理。
@@ -40,21 +41,21 @@ class GlassBackdrop {
     var ready = false
         private set
 
-    fun capture(fromDrawTarget: Boolean = false, frost: Boolean = true) {
-        val window = Minecraft.getInstance().window
-        val w = window.width
-        val h = window.height
+    fun capture(fromDrawTarget: Boolean = false, frost: Boolean = true, viewport: IntBuffer? = null) {
+        // World effects must sample the same viewport as their depth mask, even at a custom render scale.
+        val w = viewport?.get(2) ?: Minecraft.getInstance().window.width
+        val h = viewport?.get(3) ?: Minecraft.getInstance().window.height
         if (w <= 0 || h <= 0) return
         Imm.flush()
         Perf.begin("glass")
         try {
-            captureNow(w, h, fromDrawTarget, frost)
+            captureNow(viewport?.get(0) ?: 0, viewport?.get(1) ?: 0, w, h, fromDrawTarget, frost)
         } finally {
             Perf.end("glass")
         }
     }
 
-    private fun captureNow(w: Int, h: Int, fromDrawTarget: Boolean, frost: Boolean) {
+    private fun captureNow(x: Int, y: Int, w: Int, h: Int, fromDrawTarget: Boolean, frost: Boolean) {
         val state = GlState()
         val sourceFbo = when {
             fromDrawTarget -> GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)
@@ -69,7 +70,7 @@ class GlassBackdrop {
 
             Gl.activeTexture(GL13.GL_TEXTURE0)
             Gl.bindTexture(captureTexture)
-            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h)
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, w, h)
 
             Gl.blend(false)
             Gl.depthTest(false)

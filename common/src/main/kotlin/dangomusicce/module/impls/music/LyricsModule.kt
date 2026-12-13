@@ -7,6 +7,7 @@ import dangomusicce.event.EventHandler
 import dangomusicce.events.HudRenderEvent
 import dangomusicce.events.WorldRenderEndEvent
 import dangomusicce.gfx.ViewAngles
+import dangomusicce.gfx.drawFloatingLyrics
 import dangomusicce.gfx.CjkStyle
 import dangomusicce.lyrics.GravityRainLayout
 import dangomusicce.lyrics.LyricLine
@@ -34,6 +35,8 @@ import dangomusicce.lyrics.WallTextContent
 import dangomusicce.lyrics.WallVec3
 import dangomusicce.lyrics.WallWordPopSchedule
 import dangomusicce.lyrics.frameFor
+import dangomusicce.lyrics.clearerLyricSpot
+import dangomusicce.platform.PlayerPose
 import dangomusicce.module.Category
 import dangomusicce.module.Module
 import dangomusicce.module.ModuleMeta
@@ -75,10 +78,6 @@ import kotlin.math.tan
 
 /** "Above ground"：歌词底边最低在眼睛下面多少格 */
 private const val GROUND_MARGIN = 0.5
-/** 被方块挡住时，歌词停在方块表面前面多远（格） */
-private const val BLOCK_MARGIN = 0.4
-/** 拉近的下限：设定距离的这个比例。小房间里允许贴墙，不为了避让把歌词缩得太小 */
-private const val MIN_REACH = 0.35
 private const val LYRIC_ROW_HEIGHT = 11f
 private const val WALL_GLYPH_CENTER_Y = 4f
 private const val ANNOTATION_GAP = 2.5f
@@ -566,8 +565,8 @@ class LyricsModule : Module() {
     @ModuleValue("Above ground", "Lyrics never appear below your eyes, so they don't sink into the ground")
     private val aboveGround = BooleanValue(false)
 
-    @ModuleValue("Avoid blocks", "Lyrics move in front of walls, leaves and the ground instead of going through them")
-    private val avoidBlocks = BooleanValue(true)
+    @ModuleValue("Respect entity and block occlusion", "Players, mobs and blocks in front hide only the parts of the lyrics and glow they cover. Turn off to keep lyrics visible through walls.")
+    internal val worldOcclusion = BooleanValue(true)
 
     @ModuleValue("Spread", "How far left or right each line can appear (degrees)")
     private val spread = FloatValue(0f, 60f, 30f, 0)
@@ -824,8 +823,6 @@ class LyricsModule : Module() {
         var vPitch = 0.0
         /** 暂停后恢复播放时重新出现的这句：用一个短淡入代替逐字出现 */
         var resumedAt = 0L
-        /** Avoid blocks：沿视线拉近到方块前面的比例（1 = 原位），NaN = 还没测过 */
-        var reach = Double.NaN
         /**
          * 多句：现在显示成第几句（-1 = 下一句预告，0 = 正在唱，1 = 上一句……），
          * 换句时用弹簧朝 [targetRank] 过渡（[rankVel] 是速度，[rankDelayNanos] 之前先不动）
@@ -904,7 +901,6 @@ class LyricsModule : Module() {
     ) {
         var vYaw = 0.0
         var vPitch = 0.0
-        var reach = Double.NaN
         var preview = false
         var pushSide = 0
         var activeSlot = 0
@@ -1031,13 +1027,19 @@ class LyricsModule : Module() {
             )
         } else null
         if (placed == null) return null
-        val yr = Math.toRadians(placed.yaw.toDouble())
-        val pr = Math.toRadians(placed.pitch.toDouble())
+        val angles = ViewAngles(placed.yaw, placed.pitch)
+        // Preserve the opposite-side constraint while another stanza is still visible.
+        val anchor = if (avoidBox != null || !worldOcclusion.get()) angles else {
+            val s = worldScale * placed.fitScale
+            clearSpot(angles, player, d, geom.halfWidth * s, geom.top * s, geom.bottom * s)
+        }
+        val yr = Math.toRadians(anchor.yaw.toDouble())
+        val pr = Math.toRadians(anchor.pitch.toDouble())
         val bx = player.eyeX - sin(yr) * cos(pr) * d
         val by = player.eyeY - sin(pr) * d
         val bz = player.eyeZ + cos(yr) * cos(pr) * d
         return StanzaBlock(
-            spec, items, geom, now, bx, by, bz, placed.yaw, placed.pitch, placed.fitScale, tilt,
+            spec, items, geom, now, bx, by, bz, anchor.yaw, anchor.pitch, placed.fitScale, tilt,
             translation.get(), romanization.get(),
         ).also {
             it.preview = preview
@@ -1614,7 +1616,7 @@ class LyricsModule : Module() {
                 listOf(
                     worldLyricLines.value, worldLyricLayout.value, stanzaHideSung.get(), lyricFont.value,
                     smoothFont.get(), wordPop.get(), textFlash.get(), stayOnScreen.get(), facePlayer.get(),
-                    keepAway.get(), aboveGround.get(), avoidBlocks.get(), translation.get(),
+                    keepAway.get(), aboveGround.get(), translation.get(),
                     romanization.get(), ktvMode.get(), ktvInstrumental.get(), lyricColors.value,
                 ),
                 listOf(scale.value, multiLineScale.value, distance.value, spread.value, stanzaTilt.value, flashSize.value),
@@ -1812,50 +1814,28 @@ class LyricsModule : Module() {
             updateCameraAndScreen(view, validView)
 
             if (validView) resolveOverlaps(view, floor)
-            avoidBlocks()
         }
 
-        val deepGlow = gfx.glow
         gfx.guarded {
             val songNow = songPos.toLong()
             val beat = if (s != null) playbackBeatPulse(playbackPositionMs()) else 0f
             if (useFlash) {
                 flash.draw(if (s != null && !paused) lyrics else null, songNow, beat, flashSize.value, 1)
-            } else {
-                // 先把歌词画到发光画布上做出光晕，再正常画一遍清晰的字
-                val glowAmount = glowStrength.value * nightGlow()
-                if (glow.get() && glowAmount > 0.01f && deepGlow.available && anyFloating()) {
-                    try {
-                        if (deepGlow.begin()) {
-                            glowPass = true
-                            try {
-                                drawWorld(songNow, frameNanos, floor)
-                            } finally {
-                                glowPass = false
-                            }
-                            // 光晕是字本身的颜色扩散出去，不另外染色
-                            deepGlow.end(1f, 1f, 1f, glowAmount * 4f, glowRadius.value)
-                        }
-                    } catch (t: Throwable) {
-                        // 发光出任何错都不影响歌词本身：关掉发光，下面照常画字
-                        glowPass = false
-                        deepGlow.disable(t)
-                    }
-                    // 发光画完，把文字需要的渲染状态重新设好
-                    gfx.world.resync()
-                }
-                // 近似色反色：字先画进离屏画布，合成时和后面的景色比较；做不了就照常直接画
-                val contrast = autoContrast.get() && anyFloating() && gfx.contrast.begin()
-                // 离屏画布上 alpha 要叠加：重新设一次文字的渲染状态（混合方式）
-                if (contrast) gfx.world.resync()
-                try {
-                    drawWorld(songNow, frameNanos, floor)
-                } finally {
-                    if (contrast) {
-                        gfx.contrast.end()
-                        gfx.world.resync()
-                    }
-                }
+            } else if (anyFloating()) {
+                drawProjection { drawWorld(songNow, frameNanos, floor) }
+            }
+        }
+    }
+
+    private fun drawProjection(draw: () -> Unit) {
+        val amount = glowStrength.value * nightGlow()
+        val exposure = if (glow.get() && amount > 0.01f) amount * 4f else 0f
+        DangoClient.gfx.drawFloatingLyrics(worldOcclusion.get(), exposure, glowRadius.value, autoContrast.get()) { glowing ->
+            glowPass = glowing
+            try {
+                draw()
+            } finally {
+                glowPass = false
             }
         }
     }
@@ -2725,7 +2705,6 @@ class LyricsModule : Module() {
             val validView = view.yaw.isFinite() && view.pitch.isFinite()
             updateCameraAndScreen(view, validView)
             fun drawSkyFallbackPass() {
-                world.begin()
                 for (f in wallFallbackFading) {
                     val e = smoothstep(fadeOf(f, now))
                     val frozen = if (f.fadeSongMs >= 0L) f.fadeSongMs else pos
@@ -2735,36 +2714,7 @@ class LyricsModule : Module() {
                     drawFloating(f, pos, now, floor, appearOf(f), 0f, 1f, true)
                 }
             }
-            gfx.guarded {
-                val glowAmount = glowStrength.value * nightGlow()
-                if (glow.get() && glowAmount > 0.01f && deepGlow.available) {
-                    try {
-                        if (deepGlow.begin()) {
-                            glowPass = true
-                            try {
-                                drawSkyFallbackPass()
-                            } finally {
-                                glowPass = false
-                            }
-                            deepGlow.end(1f, 1f, 1f, glowAmount * 4f, glowRadius.value)
-                        }
-                    } catch (t: Throwable) {
-                        glowPass = false
-                        deepGlow.disable(t)
-                    }
-                    world.resync()
-                }
-                val contrast = autoContrast.get() && gfx.contrast.begin()
-                if (contrast) world.resync()
-                try {
-                    drawSkyFallbackPass()
-                } finally {
-                    if (contrast) {
-                        gfx.contrast.end()
-                        world.resync()
-                    }
-                }
-            }
+            gfx.guarded { drawProjection(::drawSkyFallbackPass) }
         } else {
             lastCamX = Double.NaN
         }
@@ -3314,6 +3264,23 @@ class LyricsModule : Module() {
     private fun maxPitch(d: Double): Float =
         Math.toDegrees(asin((GROUND_MARGIN / d).coerceIn(0.0, 1.0))).toFloat()
 
+    private fun clearSpot(
+        angles: ViewAngles, player: PlayerPose, d: Double, halfWidth: Double, top: Double, bottom: Double,
+    ): ViewAngles {
+        val world = DangoClient.gfx.world
+        val offset = world.lyricCamera()?.eyeOffset
+        val eye = WallVec3(
+            world.cameraX + (offset?.x ?: 0f), world.cameraY + (offset?.y ?: 0f), world.cameraZ + (offset?.z ?: 0f),
+        )
+        val platform = DangoClient.platform
+        val aspect = platform.windowWidth.toDouble() / platform.windowHeight.coerceAtLeast(1)
+        val halfFov = Math.toDegrees(atan(tan(Math.toRadians(platform.fov / 2.0)) * aspect))
+        val limit = max(0.0, halfFov - Math.toDegrees(atan2(halfWidth, d)) - 3.0)
+        return clearerLyricSpot(angles, player, eye, d, halfWidth, top, bottom,
+            min(spread.value.toDouble(), limit), platform.fov.toDouble(),
+            world.lyricObstacles(eye, d + 4.0), platform::clearFraction)
+    }
+
     /** [preview] = 作为后续预告提前出现，在 [previewSlot] 处躲开当前句和其他漂浮歌词 */
     private fun spawn(
         line: LyricLine,
@@ -3361,6 +3328,12 @@ class LyricsModule : Module() {
             yaw = player.yaw + (random.nextFloat() * 2f - 1f) * spread.value
             pitch = (player.pitch - 3f - random.nextFloat() * 10f).coerceIn(-60f, 30f)
             if (aboveGround.get()) pitch = min(pitch, maxPitch(d))
+            if (worldOcclusion.get() && (!textFlash.get() || ktvMode.get())) {
+                val s = 0.03 * activeScale() * (d / 6.5)
+                val spot = clearSpot(ViewAngles(yaw, pitch), player, d, rowWidth(f) * s / 2, -halfMain(f) * s, rowBottom(f) * s)
+                yaw = spot.yaw
+                pitch = spot.pitch
+            }
         } else {
             val spot = freeSpot(f, others, player.yaw, player.pitch, ex, ey, ez, d, if (preview) previewSlot.coerceAtLeast(0) else -1)
             yaw = spot.first
@@ -4425,129 +4398,6 @@ class LyricsModule : Module() {
         }
     }
 
-    private var avoidNanos = 0L
-
-    private fun avoidanceStep(): Double {
-        val now = System.nanoTime()
-        val dt = if (avoidNanos == 0L) 0.016 else ((now - avoidNanos) / 1e9).coerceIn(0.0, 0.1)
-        avoidNanos = now
-        return dt
-    }
-
-    private fun easeBlockReach(f: Floating, fraction: Double, dt: Double): Double {
-        val target = fraction.coerceIn(MIN_REACH, 1.0)
-        val cur = f.reach
-        val rate = if (target < cur) 18.0 else 3.0
-        return (if (cur.isNaN()) target else cur + (target - cur) * (1.0 - exp(-rate * dt))).also { f.reach = it }
-    }
-
-    /**
-     * Avoid blocks：从镜头往歌词的中心、左右两端、顶部、底部各打一条射线；被方块挡住，
-     * 就算出整组歌词要沿视线拉近多少才能停在方块前面（拉近时按比例缩小，屏幕上看起来一样大）。
-     */
-    private fun avoidBlocks() {
-        val dt = avoidanceStep()
-        val targets = buildList {
-            active?.let(::add)
-            addAll(upcoming)
-            addAll(fading)
-        }
-        val blockTargets = buildList {
-            activeBlock?.let(::add)
-            upcomingBlock?.let(::add)
-            addAll(fadingBlocks)
-        }
-        if (!avoidBlocks.get()) {
-            targets.forEach { it.reach = 1.0 }
-            blockTargets.forEach { it.reach = 1.0 }
-            return
-        }
-        if (DangoClient.platform.player == null) return
-        val platform = DangoClient.platform
-        val world = DangoClient.gfx.world
-        val cx = world.cameraX
-        val cy = world.cameraY
-        val cz = world.cameraZ
-        val s = 0.03 * activeScale() * (distance.value / 6.5)
-        val minD = minDistance()
-        for (f in targets) {
-            var rx = f.x - cx
-            var ry = f.y - cy
-            var rz = f.z - cz
-            val len = sqrt(rx * rx + ry * ry + rz * rz)
-            if (len < 1e-4) continue
-            if (keepsDistance() && len < minD) {
-                val k = minD / len
-                rx *= k; ry *= k; rz *= k
-            }
-            if (abs(f.avoidPitch) > 1e-4) {
-                val (nx, ny, nz) = rotatePitch(rx, ry, rz, f.avoidPitch, f.yaw)
-                rx = nx; ry = ny; rz = nz
-            }
-            val halfW = rowWidth(f) / 2.0 * s
-            val top = halfMain(f) * s
-            val bottom = -rowBottom(f) * s
-            val mid = (top + bottom) / 2.0
-            val h = sqrt(rx * rx + rz * rz)
-            val px = if (h > 1e-4) -rz / h else 1.0
-            val pz = if (h > 1e-4) rx / h else 0.0
-            var t = 1.0
-            fun probe(ox: Double, oy: Double, oz: Double) {
-                val tx = rx + ox
-                val ty = ry + oy
-                val tz = rz + oz
-                val pl = sqrt(tx * tx + ty * ty + tz * tz)
-                if (pl < 1e-4) return
-                val hit = platform.clearFraction(cx, cy, cz, cx + tx, cy + ty, cz + tz)
-                if (hit < 1.0) t = min(t, (hit * pl - BLOCK_MARGIN) / pl)
-            }
-            probe(0.0, mid, 0.0)
-            probe(px * halfW, top, pz * halfW)
-            probe(-px * halfW, top, -pz * halfW)
-            probe(px * halfW, bottom, pz * halfW)
-            probe(-px * halfW, bottom, -pz * halfW)
-            easeBlockReach(f, t, dt)
-        }
-        for (b in blockTargets) {
-            var rx = b.x - cx
-            var ry = b.y - cy
-            var rz = b.z - cz
-            val len = sqrt(rx * rx + ry * ry + rz * rz)
-            if (len < 1e-4) continue
-            if (keepsDistance() && len < minD) {
-                val k = minD / len
-                rx *= k; ry *= k; rz *= k
-            }
-            val bs = s * b.fitScale
-            val halfW = b.geometry.halfWidth * bs
-            val top = -b.geometry.top * bs
-            val bottom = -b.geometry.bottom * bs
-            val mid = (top + bottom) / 2.0
-            val h = sqrt(rx * rx + rz * rz)
-            val px = if (h > 1e-4) -rz / h else 1.0
-            val pz = if (h > 1e-4) rx / h else 0.0
-            var t = 1.0
-            fun probeB(ox: Double, oy: Double, oz: Double) {
-                val tx = rx + ox
-                val ty = ry + oy
-                val tz = rz + oz
-                val pl = sqrt(tx * tx + ty * ty + tz * tz)
-                if (pl < 1e-4) return
-                val hit = platform.clearFraction(cx, cy, cz, cx + tx, cy + ty, cz + tz)
-                if (hit < 1.0) t = min(t, (hit * pl - BLOCK_MARGIN) / pl)
-            }
-            probeB(0.0, mid, 0.0)
-            probeB(px * halfW, top, pz * halfW)
-            probeB(-px * halfW, top, -pz * halfW)
-            probeB(px * halfW, bottom, pz * halfW)
-            probeB(-px * halfW, bottom, -pz * halfW)
-            val target = t.coerceIn(MIN_REACH, 1.0)
-            val cur = b.reach
-            val rate = if (target < cur) 18.0 else 3.0
-            b.reach = if (cur.isNaN()) target else cur + (target - cur) * (1.0 - exp(-rate * dt))
-        }
-    }
-
     private fun rowWidth(f: Floating): Float = max(
         f.lines.maxOfOrNull(::strW) ?: 0f,
         (phoneticRows(f) + translationRows(f)).maxOfOrNull { strW(it) * TRANSLATION_SCALE } ?: 0f,
@@ -4564,9 +4414,9 @@ class LyricsModule : Module() {
             val k = minD / len
             rx *= k; ry *= k; rz *= k
         }
-        val baseS = 0.03f * activeScale() * (distance.value / 6.5f) * scaleMul
+        val s = 0.03f * activeScale() * (distance.value / 6.5f) * scaleMul
         if (floor != null) {
-            val baseFloor = max(0.0, floor - (world.cameraY + ry) + (rowBottom(f) + slide.coerceAtLeast(0f) + 6f) * baseS)
+            val baseFloor = max(0.0, floor - (world.cameraY + ry) + (rowBottom(f) + slide.coerceAtLeast(0f) + 6f) * s)
             ry += baseFloor
         }
         if (abs(f.avoidPitch) > 1e-4) {
@@ -4574,19 +4424,15 @@ class LyricsModule : Module() {
             rx = nx; ry = ny; rz = nz
         }
 
-        // Pull forward along the same ray and reduce world-space size proportionally.
-        val reach = f.reach.takeUnless { it.isNaN() } ?: 1.0
-        rx *= reach; ry *= reach; rz *= reach
-        val s = baseS * reach.toFloat()
         val lift = if (floor == null) 0.0 else
             max(0.0, floor - (world.cameraY + ry) + (rowBottom(f) + slide.coerceAtLeast(0f) + 6f) * s)
         val horizontal = sqrt(rx * rx + rz * rz)
         val yaw = if (facesPlayer() && horizontal > 1e-4) Math.toDegrees(atan2(-rx, rz)).toFloat() else f.yaw
         val pitch = if (facesPlayer() && len > 1e-4) Math.toDegrees(atan2(-(ry + lift), horizontal)).toFloat() else f.pitch
         if (f === active) {
-            // Broadcast the anchor before viewer-local block avoidance. 多句时预告刚变成当前句那一下的缩放只是本地的过渡，不广播出去
-            sharedPose = LyricsAnchor(world.cameraX + rx / reach, world.cameraY + (ry + lift) / reach,
-                world.cameraZ + rz / reach, yaw, pitch, (s / reach / scaleMul).toFloat(), f.lastWiggleFrame ?: -1L)
+            // 多句时预告刚变成当前句那一下的缩放只是本地的过渡，不广播出去
+            sharedPose = LyricsAnchor(world.cameraX + rx, world.cameraY + ry + lift,
+                world.cameraZ + rz, yaw, pitch, s / scaleMul, f.lastWiggleFrame ?: -1L)
         }
         world.push(rx, ry + lift, rz, yaw, pitch, s)
     }
@@ -4596,12 +4442,10 @@ class LyricsModule : Module() {
 
     private fun drawWorld(songNow: Long, frameNanos: Long, floor: Double?) {
         val current = active
-        val world = DangoClient.gfx.world
         if (lyricLines() <= 1) {
             // 单句：只画当前句；没有当前句时画最后一句淡出的
             val f = current ?: fading.lastOrNull() ?: return
             val fade = if (current != null) 0f else fadeOf(f, frameNanos)
-            world.begin()
             // 淡出从开始淡出那一刻的亮度接着变（平常就是 1；刚从多句切回一句时，唱过的淡句不会先闪亮一下）
             drawFloating(f, songNow, frameNanos, floor, if (current != null) appearOf(f) else f.fadeAlpha * (1f - fade), -fade * 4f, 1f, current != null)
             return
@@ -4609,7 +4453,6 @@ class LyricsModule : Module() {
         // 诗节排版模式：先画退场块，再画对侧预告块，最后画当前活动块
         if (stanzaMode()) {
             if (activeBlock == null && upcomingBlock == null && fadingBlocks.isEmpty()) return
-            world.begin()
             for (b in fadingBlocks) {
                 val e = smoothstep(((frameNanos - b.fadeStartNanos).coerceAtLeast(0L).toFloat() / StanzaBlockLayout.RETIRE_FADE_NANOS).coerceIn(0f, 1f))
                 val frozen = if (b.fadeSongMs >= 0L) b.fadeSongMs else songNow
@@ -4620,8 +4463,6 @@ class LyricsModule : Module() {
             return
         }
         // 多句散落：先画淡出的，再从最远的后续预告往最近的画，正在唱的最后画，叠在最上面
-        if (!anyFloating()) return
-        world.begin()
         for (f in fading) {
             val e = smoothstep(fadeOf(f, frameNanos))
             val rise = if (f.fadeNanos == RETIRE_FADE_NANOS) RETIRE_RISE else 4f
@@ -4648,9 +4489,7 @@ class LyricsModule : Module() {
             val k = minD / len
             rx *= k; ry *= k; rz *= k
         }
-        val reach = b.reach.takeUnless { it.isNaN() } ?: 1.0
-        rx *= reach; ry *= reach; rz *= reach
-        val s = 0.03f * activeScale() * (distance.value / 6.5f) * reach.toFloat() * b.fitScale
+        val s = 0.03f * activeScale() * (distance.value / 6.5f) * b.fitScale
         val lift = if (floor == null) 0.0 else
             max(0.0, floor - (world.cameraY + ry) + (b.geometry.bottom + slideY.coerceAtLeast(0f) + 6f) * s)
         val horizontal = sqrt(rx * rx + rz * rz)
@@ -4659,8 +4498,8 @@ class LyricsModule : Module() {
         if (b === activeBlock) {
             val activeItem = b.items.getOrNull(b.activeSlot)
             sharedPose = LyricsAnchor(
-                world.cameraX + rx / reach, world.cameraY + (ry + lift) / reach, world.cameraZ + rz / reach,
-                yaw, pitch, (s / reach).toFloat(), activeItem?.lastWiggleFrame ?: -1L,
+                world.cameraX + rx, world.cameraY + ry + lift, world.cameraZ + rz,
+                yaw, pitch, s, activeItem?.lastWiggleFrame ?: -1L,
             )
         }
         val pen = DangoClient.gfx.text

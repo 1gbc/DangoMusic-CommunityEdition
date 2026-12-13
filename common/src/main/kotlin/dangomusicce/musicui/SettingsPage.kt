@@ -642,7 +642,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                 "ktvMode", "ktvInstrumental", "ktvLyricColors", "ktvBaseColor", "ktvSungColor", "ktvBaseShadow", "ktvSungShadow",
             )))),
             tuning("lyric_world_tuning", "3D tuning", 0, world,
-                Section("Placement", ly.take(listOf("stayOnScreen", "facePlayer", "keepAway", "aboveGround", "avoidBlocks", "spread"))),
+                Section("Placement", ly.take(listOf("stayOnScreen", "facePlayer", "keepAway", "aboveGround", "worldOcclusion", "spread"))),
                 Section("Glow and motion", ly.take(listOf(
                     "glow", "glowNightOnly", "glowStrength", "glowRadius", "wiggle", "wiggleFps", "wiggleAmount",
                     "wordPop", "textFlash", "flashSize", "translationAnimation", "translationWiggle",
@@ -984,7 +984,7 @@ internal class SettingsPage(private val screen: MusicScreen, private val module:
                     "stanzaHideSung", "lyricFont", "translationAnimation", "translationWiggle", "wordPop",
                     "textFlash", "flashSize", "glow", "glowNightOnly", "glowStrength", "glowRadius",
                     "wiggle", "wiggleFps", "wiggleAmount", "stayOnScreen", "facePlayer", "keepAway",
-                    "aboveGround", "avoidBlocks", "spread",
+                    "aboveGround", "worldOcclusion", "spread",
                 ) -> LyricsModule.LyricMode.WORLD
                 hit.row.key in setOf(
                     "lyricColors", "textColor", "translationColor", "rainbowSpeed",

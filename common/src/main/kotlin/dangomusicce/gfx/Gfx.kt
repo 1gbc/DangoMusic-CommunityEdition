@@ -2,6 +2,7 @@ package dangomusicce.gfx
 
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.RenderContext
+import dangomusicce.lyrics.LyricObstacle
 import dangomusicce.lyrics.WallVec3
 import java.awt.image.BufferedImage
 
@@ -58,6 +59,8 @@ interface Gfx {
  */
 interface ContrastPass {
     fun begin(): Boolean
+    /** Copy the scene depth before drawing the contrast mask. Failure leaves the scene bound. */
+    fun beginDepthTested(): Boolean = false
     /** begin 返回 true 之后一定要调用（出错也要） */
     fun end()
 }
@@ -192,11 +195,14 @@ interface WorldView {
     /** Snapshot the world camera before any lyric framebuffer changes the render state. */
     fun lyricCamera(): WorldLyricCamera? = null
 
+    /** Nearby living bounds for initial placement only. Rendering uses the actual scene silhouettes. */
+    fun lyricObstacles(eye: WallVec3, radius: Double): List<LyricObstacle> = emptyList()
+
     /** 开始画世界里的文字：关深度测试、设好混合和贴图状态 */
     fun begin()
 
-    /** Prepare depth-tested world text inside [Gfx.guarded]. Returns false if the draw target has no depth buffer. */
-    fun beginDepthTested(): Boolean = false
+    /** Only the private glow mask may record glyph depth. The world depth buffer stays read-only. */
+    fun beginDepthTested(recordGlowDepth: Boolean = false): Boolean = false
 
     /**
      * 移到镜头相对坐标 (rx, ry, rz)，先绕 Y 轴转 -yaw、再绕 X 轴转 pitch（角度），
@@ -223,8 +229,8 @@ interface GlowPass {
     val available: Boolean
     /** 开始往发光画布上画；返回 false 表示这一帧做不了 */
     fun begin(): Boolean
-    /** 开始带世界深度缓冲的发光画布（按像素做遮挡裁剪）；失败则返回 false 退回普通 begin */
-    fun beginDepthTested(): Boolean = false
+    /** Copy scene depth to the glow mask. [clipHalo] also tests the blurred halo during composition. */
+    fun beginDepthTested(clipHalo: Boolean = false): Boolean = false
     fun end(r: Float, g: Float, b: Float, exposure: Float, spread: Float)
     /** 出错了：之后不再用发光 */
     fun disable(reason: Throwable)

@@ -2,10 +2,9 @@
 
 uniform sampler2D mask;
 uniform sampler2D scene;
-uniform vec2 screen;
+DM_IN vec2 uv;
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-    vec2 uv = gl_FragCoord.xy / screen;
     vec4 m = DM_SAMPLE(mask, uv);
     if (m.a < 0.003) discard;
     vec3 c = clamp(m.rgb / m.a, 0.0, 1.0);
