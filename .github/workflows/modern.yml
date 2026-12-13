@@ -72,8 +72,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Verify shared sources
-        run: python3 ../tools/ci/check_shared_sources.py
+      - name: Validate version and shared sources
+        id: version
+        working-directory: .
+        run: |
+          python3 tools/ci/check_build_version.py ${{ matrix.mc }}
+          python3 tools/ci/check_shared_sources.py
       - name: Build and run regression tests
         run: |
           chmod +x gradlew
@@ -87,6 +91,13 @@ jobs:
         run: ./gradlew runData --no-daemon
       - name: Verify installable JAR
         run: python3 ../tools/ci/verify_artifact.py ${{ matrix.mc }}
+      - name: Upload installable JAR
+        if: steps.version.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dangomusicce-${{ matrix.mc }}
+          path: ${{ steps.version.outputs.jar }}
+          if-no-files-found: error
       - name: Keep test reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -127,7 +127,7 @@ PR 保持在可评审的规模；超过约 1000 行时建议拆分。评审开�
 - **正式大版本**的版本号由项目维护者确定。GitHub Releases 仅用于确认发布的正式小版本和大版本，上传对应源码版本的可安装 JAR 和更新说明。
 - **开发版留在本地**。每轮开发版在本地更新 `build.gradle.kts` 并构建验证。开发迭代无需逐版推送，不创建 GitHub 开发版标签、Release 或预发布，也不上传开发版 JAR。
 
-GitHub Actions 在公共分支收到推送或 PR 时，使用提交中已有的版本号运行检查和构建。正式版本号对应的构建可从 Actions 的 `dangomusicce-jars` 下载。正式发布前核对 Git 标签、Gradle 版本号、JAR 和更新说明对应同一版源码。
+GitHub Actions 在公共分支收到推送或 PR 时，使用提交中已有的版本号运行检查和构建。正式版本号对应的 GTNH 包可从 Actions 的 `dangomusicce-jars` 下载，其他三个安装包位于 `Modern Minecraft adapters` 工作流的 `dangomusicce-<MC 版本>` 附件。正式发布前核对 Git 标签、Gradle 版本号、四个 JAR 和更新说明对应同一版源码，再按[发行附件指南](tools/release/README.md#生成发行附件)生成并检查草稿。
 
 ## 安全与敏感数据
 

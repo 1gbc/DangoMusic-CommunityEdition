@@ -13,7 +13,11 @@ import re
 import sys
 import zipfile
 
+from download_sources import SOURCES
 import release_layout as layout
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ci'))
+from verify_artifact import verify
 
 RULES = {
     'private-key': rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
@@ -44,30 +48,41 @@ def main():
         raise SystemExit(__doc__)
     directory = Path(sys.argv[1])
     version = layout.require_formal_version(sys.argv[2])
-    jar_name = layout.jar_name(version)
+    jars = {layout.jar_name(version, target): target for target in layout.TARGETS}
     bundle_name = layout.source_bundle_name(version)
-    listed = []
+    expected = set(jars) | {bundle_name}
+    if {p.name for p in directory.iterdir()} != expected | {'SHA256SUMS.txt'}:
+        raise ValueError('Release directory must contain only the installable JARs, source bundle and checksums')
+    listed = set()
     for row in (directory / 'SHA256SUMS.txt').read_text().splitlines():
         checksum, name = row.split('  ', 1)
-        if Path(name).name != name:
-            raise ValueError('Unsafe checksum path')
+        if name not in expected or name in listed:
+            raise ValueError('Unexpected or duplicate checksum entry: ' + name)
         data = (directory / name).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == checksum, name
+        if hashlib.sha256(data).hexdigest() != checksum:
+            raise ValueError('Checksum mismatch: ' + name)
         inspect(data, name)
-        listed.append(name)
+        listed.add(name)
         print('Verified checksum and archive scan:', name)
-    if sorted(listed) != sorted([jar_name, bundle_name]):
-        raise ValueError('SHA256SUMS.txt must list exactly ' + jar_name + ' and ' + bundle_name)
-    layout.check_jar((directory / jar_name).read_bytes(), version)
+    if listed != expected:
+        raise ValueError('Missing checksum entries: ' + ', '.join(sorted(expected - listed)))
+    for name, target in jars.items():
+        verify(target, version, directory / name)
     with zipfile.ZipFile(directory / bundle_name) as archive:
         prefix = layout.source_root(version)
         manifest = json.loads(archive.read(prefix + 'SOURCE_MANIFEST.json'))
-        assert manifest['version'] == version
+        if manifest['version'] != version or not re.fullmatch(r'[0-9a-f]{40}', manifest['commit']):
+            raise ValueError('Wrong source version or commit')
+        if sorted((s['file'], s['sha256']) for s in manifest['dependencies']) != sorted(
+                (path.rsplit('/', 1)[1], checksum) for path, checksum in SOURCES):
+            raise ValueError('Unexpected dependency source manifest')
         for source in manifest['dependencies']:
             data = archive.read(prefix + 'dependency-sources/' + source['file'])
-            assert hashlib.sha256(data).hexdigest() == source['sha256']
-        assert layout.declares_version(archive.read(prefix + 'build.gradle.kts').decode('utf-8'), version)
-    print('Release JAR, source and dependency manifests verified for ' + version)
+            if hashlib.sha256(data).hexdigest() != source['sha256']:
+                raise ValueError('Dependency checksum mismatch: ' + source['file'])
+        if not layout.declares_version(archive.read(prefix + 'build.gradle.kts').decode('utf-8'), version):
+            raise ValueError('Wrong version in source bundle')
+    print('Release JARs, source and dependency manifests verified for ' + version)
 
 
 if __name__ == '__main__':

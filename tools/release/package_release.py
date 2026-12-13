@@ -10,10 +10,14 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import zipfile
 
 from download_sources import SOURCES
 import release_layout as layout
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ci'))
+from verify_artifact import verify
 
 
 def sha(data):
@@ -28,7 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--jar', type=Path, required=True)
+    parser.add_argument('--jars', type=Path, help='Directory of installable CI JARs. Defaults to the four builder outputs.')
     parser.add_argument('--dependency-sources', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -38,13 +42,17 @@ def main():
     # The tag, the Gradle version, the JAR and the source bundle must describe the same source.
     if not layout.declares_version(committed_text(args.revision, 'build.gradle.kts'), version):
         raise ValueError('build.gradle.kts at ' + args.revision + ' does not declare version ' + version)
-    core_build = committed_text(args.revision, 'core/build.gradle.kts')
+    builds = '\n'.join(committed_text(args.revision, path) for path in ('core/build.gradle.kts', 'gradle/forge.gradle'))
 
-    jar = args.jar.read_bytes()
-    layout.check_jar(jar, version)
     args.output.mkdir(parents=True, exist_ok=True)
-    target = args.output / layout.jar_name(version)
-    target.write_bytes(jar)
+    assets = []
+    for target in layout.TARGETS:
+        name = layout.jar_name(version, target)
+        path = args.jars / name if args.jars else layout.jar_path(version, target)
+        verify(target, version, path)
+        dest = args.output / name
+        dest.write_bytes(path.read_bytes())
+        assets.append(dest)
 
     root = layout.source_root(version)
     dependencies = []
@@ -59,9 +67,9 @@ def main():
             group, artifact, pinned, name = path.rsplit('/', 3)
             coordinate = group.replace('/', '.') + ':' + artifact + ':'
             # A dependency declared by the build must be bundled at the version it is declared at.
-            if coordinate in core_build and coordinate + pinned not in core_build:
+            if coordinate in builds and coordinate + pinned not in builds:
                 raise ValueError('download_sources.py pins ' + coordinate + pinned
-                                 + ' but core/build.gradle.kts declares another version')
+                                 + ' but the build declares another version')
             data = (args.dependency_sources / name).read_bytes()
             if sha(data) != checksum:
                 raise ValueError('Source checksum mismatch: ' + name)
@@ -73,7 +81,7 @@ def main():
         bundle.writestr(root + 'SOURCE_MANIFEST.json', json.dumps(
             {'version': version, 'commit': args.revision, 'dependencies': dependencies}, indent=2) + '\n')
 
-    assets = [target, source_zip]
+    assets.append(source_zip)
     checksums = '\n'.join(sha(path.read_bytes()) + '  ' + path.name for path in assets) + '\n'
     (args.output / 'SHA256SUMS.txt').write_text(checksums, encoding='utf-8')
     print(checksums, end='')
