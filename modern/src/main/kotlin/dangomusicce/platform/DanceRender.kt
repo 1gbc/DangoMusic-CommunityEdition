@@ -2,6 +2,7 @@ package dangomusicce.platform
 
 import com.mojang.blaze3d.vertex.PoseStack
 import dangomusicce.music.Dance
+import net.minecraft.client.Minecraft
 import net.minecraft.world.entity.LivingEntity
 import java.util.ArrayDeque
 import kotlin.math.sqrt
@@ -44,10 +45,19 @@ object DanceRender {
         unwindAll()
     }
 
+    /** Same beat, world-pass filter and distance limit for vanilla and replacement renderers. */
+    @JvmStatic
+    fun poseFor(entity: LivingEntity): FloatArray? {
+        if (!inWorldPass && !isIrisShadowPass()) return null
+        val pose = Dance.pose() ?: return null
+        val player = Minecraft.getInstance().player ?: return null
+        val radius = Dance.radius.toDouble()
+        return if (entity.distanceToSqr(player) <= radius * radius) pose else null
+    }
+
     @JvmStatic
     fun onLivingPre(entity: LivingEntity, poseStack: PoseStack) {
-        if (!inWorldPass && !isIrisShadowPass()) return
-        val pose = Dance.pose() ?: return
+        val pose = poseFor(entity) ?: return
         val last = poseStack.last()
         if (active.any { it.entity === entity }) {
             while (active.isNotEmpty()) {

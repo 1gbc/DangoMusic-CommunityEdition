@@ -72,12 +72,11 @@ object ModernDango {
     @JvmStatic
     fun beginGuiFrame() {
         hudRenderedThisFrame = false
-        PlayerListOverlay.beginFrame()
     }
 
     @JvmStatic
     fun onTabLayerPre(canceled: Boolean) {
-        PlayerListOverlay.onTabLayerPre(canceled)
+        PlayerListOverlay.tabLayerAllowed = !canceled
     }
 
     @JvmStatic
@@ -132,7 +131,6 @@ object ModernDango {
 
     @JvmStatic
     fun hudPost(graphics: Any) {
-        PlayerListOverlay.endFrame()
         if (!started || !ModernGl.ensureReady()) return
         if (!hudRenderedThisFrame) hudLayer(graphics)
         Perf.begin("hud")
