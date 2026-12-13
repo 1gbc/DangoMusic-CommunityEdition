@@ -7,7 +7,7 @@ import dangomusicce.platform.GlState
 import dangomusicce.platform.Imm
 import dangomusicce.platform.McCompat
 import dangomusicce.platform.Perf
-import net.minecraft.client.Minecraft
+import dangomusicce.shader.LyricDepth
 import dangomusicce.shader.LyricProgram
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
@@ -38,8 +38,8 @@ class DeepGlow : GlowPass {
     private var height = 0
     private var maskTex = 0
     private var maskFbo = 0
-    private var maskDepth = 0
-    private var maskDepthPacked = false
+    private val maskDepth = LyricDepth()
+    private var clipHalo = false
     private val levelTex = IntArray(LEVELS)
     private val levelFbo = IntArray(LEVELS)
     private val levelW = IntArray(LEVELS)
@@ -108,8 +108,7 @@ class DeepGlow : GlowPass {
     }
 
     private fun release() {
-        if (maskDepth != 0) GL30.glDeleteRenderbuffers(maskDepth)
-        maskDepth = 0
+        maskDepth.release()
         if (maskTex != 0) Gl.deleteTexture(maskTex)
         if (maskFbo != 0) GL30.glDeleteFramebuffers(maskFbo)
         for (i in 0 until LEVELS) {
@@ -135,8 +134,8 @@ class DeepGlow : GlowPass {
             var lw = w
             var lh = h
             for (i in 0 until LEVELS) {
-                lw = max(1, lw / 2)
-                lh = max(1, lh / 2)
+                lw = max(1, (lw + 1) / 2)
+                lh = max(1, (lh + 1) / 2)
                 levelW[i] = lw
                 levelH[i] = lh
                 levelTex[i] = newTexture(lw, lh, true)
@@ -149,18 +148,18 @@ class DeepGlow : GlowPass {
     }
 
     override fun begin(): Boolean {
+        clipHalo = false
         Imm.flush()
         Gl.forget()
         if (!ensurePrograms()) return false
-        val window = Minecraft.getInstance().window
-        val w = window.width
-        val h = window.height
-        if (w <= 0 || h <= 0) return false
-
         savedFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)
         savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)
         savedViewport.clear()
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, savedViewport)
+        // Scale the mask to the actual world render target, including shader-pack render scales.
+        val w = savedViewport[2]
+        val h = savedViewport[3]
+        if (w <= 0 || h <= 0) return false
 
         val prevTex = Gl.currentTexture()
         ensureTargets(w, h)
@@ -179,42 +178,14 @@ class DeepGlow : GlowPass {
         return true
     }
 
-    override fun beginDepthTested(): Boolean {
+    override fun beginDepthTested(clipHalo: Boolean): Boolean {
         if (!begin()) return false
-        try {
-            // Match either depth-only or packed depth/stencil sources, including modded targets.
-            for (packed in booleanArrayOf(maskDepthPacked, !maskDepthPacked)) {
-                McCompat.bindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
-                if (maskDepth == 0 || maskDepthPacked != packed) {
-                    if (maskDepth != 0) GL30.glDeleteRenderbuffers(maskDepth)
-                    GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
-                    GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
-                    maskDepth = GL30.glGenRenderbuffers()
-                    GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, maskDepth)
-                    GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER,
-                        if (packed) GL30.GL_DEPTH24_STENCIL8 else GL14.GL_DEPTH_COMPONENT24, width, height)
-                    GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER,
-                        if (packed) GL30.GL_DEPTH_STENCIL_ATTACHMENT else GL30.GL_DEPTH_ATTACHMENT,
-                        GL30.GL_RENDERBUFFER, maskDepth)
-                    GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
-                    maskDepthPacked = packed
-                }
-                repeat(8) { if (GL11.glGetError() == GL11.GL_NO_ERROR) return@repeat }
-                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) continue
-                McCompat.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedFbo)
-                McCompat.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, maskFbo)
-                GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                    GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST)
-                if (GL11.glGetError() == GL11.GL_NO_ERROR) {
-                    McCompat.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
-                    return true
-                }
-            }
-        } catch (error: RuntimeException) {
-            DangoLogger.warn("DangoMusic depth glow unavailable: {}", error.javaClass.simpleName)
+        if (!maskDepth.copyFrom(savedFbo, savedViewport, width, height)) {
+            abort()
+            return false
         }
-        abort()
-        return false
+        this.clipHalo = clipHalo
+        return true
     }
 
     override fun end(r: Float, g: Float, b: Float, exposure: Float, spread: Float) {
@@ -255,7 +226,7 @@ class DeepGlow : GlowPass {
                 Gl.viewport(0, 0, levelW[i], levelH[i])
                 Gl.bindTexture(srcTex)
                 GL20.glUniform2f(texelDown, 1f / srcW, 1f / srcH)
-                quad()
+                if (i == 0) maskDepth.downsample(progDown, clipHalo, ::quad) else quad()
                 srcTex = levelTex[i]
                 srcW = levelW[i]
                 srcH = levelH[i]
@@ -278,6 +249,8 @@ class DeepGlow : GlowPass {
             McCompat.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, savedFbo)
             Gl.viewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
             GL20.glUseProgram(progComp)
+            GL20.glUniform1i(GL20.glGetUniformLocation(progComp, "clipHalo"), if (clipHalo) 1 else 0)
+            if (clipHalo) Gl.depthTest(true)
             GL20.glUniform1f(GL20.glGetUniformLocation(progComp, "preserveCoverage"), 1f)
             GL20.glUniform1i(GL20.glGetUniformLocation(progComp, "tex"), 0)
             GL20.glUniform3f(GL20.glGetUniformLocation(progComp, "tint"), r, g, b)

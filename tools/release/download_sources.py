@@ -5,6 +5,7 @@ import sys
 import urllib.request
 
 SOURCES = [
+    ('org/joml/joml/1.10.5/joml-1.10.5-sources.jar', '08f15fcbc7b2154657c53706f4169142d9aa20cd8cfd1d4d4aa4aa60c949e622'),
     ('org/jcraft/jorbis/0.0.17/jorbis-0.0.17-sources.jar', '1643dd368b9c160276caf8d1f6a8c0aae43ca5bf49b53348a2a01623641708e5'),
     ('javazoom/jlayer/1.0.1/jlayer-1.0.1-sources.jar', 'ecde410fc8940ab5d8d5a1d5c585870a3a194f4001701e66a27b8dd8cb7b75ce'),
     ('com/google/zxing/core/3.3.3/core-3.3.3-sources.jar', 'e646f122c7fe517f4ea2325f181985e20bff215bde566dd886035cb1b33679ac'),

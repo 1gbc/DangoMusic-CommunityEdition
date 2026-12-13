@@ -16,11 +16,14 @@ import dangomusicce.gfx.WorldView
 import dangomusicce.lyrics.DeepGlow
 import dangomusicce.lyrics.ContrastLayer
 import dangomusicce.lyrics.GlassText
+import dangomusicce.shader.LyricDepth
 import dangomusicce.ui.GlassRenderContext
 import dangomusicce.utils.render.GlCaps
 import dangomusicce.utils.render.GlStateSnapshot
 
 import net.minecraft.client.gui.Gui
+import net.minecraft.entity.EntityLivingBase
+import net.minecraft.util.AxisAlignedBB
 import net.minecraft.client.gui.ScaledResolution
 import dangomusicce.legacy.GlStateManager
 import net.minecraft.client.renderer.OpenGlHelper
@@ -28,9 +31,10 @@ import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
-import org.lwjgl.opengl.GL30
+import org.lwjgl.opengl.GLContext
 import dangomusicce.client.RenderCameraPose
 import dangomusicce.gfx.LyricMatrix
+import dangomusicce.lyrics.LyricObstacle
 import dangomusicce.lyrics.WallVec3
 
 import kotlin.math.max
@@ -263,6 +267,18 @@ object LegacyWorld : WorldView {
         return WorldLyricCamera(LyricMatrix(viewMatrix), LyricMatrix(projectionMatrix))
     }
 
+    override fun lyricObstacles(eye: WallVec3, radius: Double): List<LyricObstacle> {
+        val level = mc.theWorld ?: return emptyList()
+        val area = AxisAlignedBB.getBoundingBox(eye.x - radius, eye.y - radius, eye.z - radius,
+            eye.x + radius, eye.y + radius, eye.z + radius)
+        return level.getEntitiesWithinAABB(EntityLivingBase::class.java, area).mapNotNull { actor ->
+            if (actor !is EntityLivingBase || actor.isInvisible || !actor.isEntityAlive ||
+                (actor === mc.renderViewEntity && mc.gameSettings.thirdPersonView == 0)) return@mapNotNull null
+            val box = actor.boundingBox ?: return@mapNotNull null
+            LyricObstacle(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+        }
+    }
+
     override fun cameraAngles(): dangomusicce.gfx.ViewAngles {
         // 在任何歌词变换和发光绘制之前只读一次，保留睡觉时原版附加的镜头旋转。
         viewMatrix.clear()
@@ -279,32 +295,14 @@ object LegacyWorld : WorldView {
         GlStateManager.depthMask(false)
     }
 
-    override fun beginDepthTested(): Boolean {
-        val hasDepth = try {
-            for (ignored in 0 until 8) {
-                if (GL11.glGetError() == GL11.GL_NO_ERROR) break
-            }
-            val fbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING)
-            if (fbo == 0 || GL11.glGetError() != GL11.GL_NO_ERROR) {
-                true
-            } else {
-                val depthType = GL30.glGetFramebufferAttachmentParameteri(
-                    GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
-                )
-                val depthStencilType = GL30.glGetFramebufferAttachmentParameteri(
-                    GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
-                )
-                if (GL11.glGetError() != GL11.GL_NO_ERROR) true
-                else depthType != GL11.GL_NONE || depthStencilType != GL11.GL_NONE
-            }
-        } catch (_: Throwable) {
-            true
-        }
+    override fun beginDepthTested(recordGlowDepth: Boolean): Boolean {
+        val hasDepth = if (GLContext.getCapabilities().OpenGL30) LyricDepth.hasDepth(recordGlowDepth)
+            else !recordGlowDepth && GL11.glGetInteger(GL11.GL_DEPTH_BITS) > 0
         if (!hasDepth) return false
         LegacyGfx.prepareTextState()
         GlStateManager.enableDepth()
         GL11.glDepthFunc(GL11.GL_LEQUAL)
-        GlStateManager.depthMask(false)
+        GlStateManager.depthMask(recordGlowDepth)
         GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL)
         GL11.glPolygonOffset(-1f, -2f)
         return true
@@ -332,6 +330,7 @@ object LegacyWorld : WorldView {
         // 发光是直接用 GL 画的，同步一下 MC 的状态缓存，免得后面 MC 字体画错
         GlStateManager.bindTexture(0)
         GlStateManager.color(1f, 1f, 1f, 1f)
+        GlStateManager.depthMask(false)
         LegacyGfx.prepareTextState()
     }
 

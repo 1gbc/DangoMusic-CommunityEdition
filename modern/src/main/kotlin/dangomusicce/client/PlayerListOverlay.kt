@@ -8,9 +8,9 @@ import net.minecraft.world.scores.criteria.ObjectiveCriteria
 
 /** Measure the visible vanilla player list in physical pixels for lyrics and HUD placement. */
 internal object PlayerListOverlay {
-    private var tabLayerSeenThisFrame = false
-    private var tabLayerCanceledThisFrame = false
-    private var tabLayerHiddenPrevFrame = false
+    // A cached player list can stay visible for several frames without another layer event.
+    // Keep its last cancellation decision. The key, world and F1 state are still checked live.
+    var tabLayerAllowed = false
 
     private val fallbackOrder = Comparator<PlayerInfo> { a, b ->
         val teamCompare = (a.team?.name.orEmpty()).compareTo(b.team?.name.orEmpty())
@@ -20,30 +20,14 @@ internal object PlayerListOverlay {
         else a.profile.name.compareTo(b.profile.name, ignoreCase = true)
     }
 
-    fun beginFrame() {
-        tabLayerSeenThisFrame = false
-        tabLayerCanceledThisFrame = false
-    }
-
-    fun onTabLayerPre(canceled: Boolean) {
-        tabLayerSeenThisFrame = true
-        tabLayerCanceledThisFrame = canceled
-    }
-
-    fun endFrame() {
-        tabLayerHiddenPrevFrame = !tabLayerSeenThisFrame || tabLayerCanceledThisFrame
-    }
-
     fun bounds(mc: Minecraft): LayoutBounds? {
-        if (mc.options.hideGui || tabLayerHiddenPrevFrame) return null
+        if (!tabLayerAllowed || mc.options.hideGui || !mc.options.keyPlayerList.isDown) return null
         val level = mc.level ?: return null
         if (mc.player == null) return null
         val connection = mc.connection ?: return null
         val scoreboard = level.scoreboard
         val objective = TabListApi.objective(scoreboard)
-        val visible = mc.options.keyPlayerList.isDown &&
-            (!mc.isLocalServer || TabListApi.listed(connection).size > 1 || objective != null)
-        if (!visible) return null
+        if (mc.isLocalServer && objective == null && TabListApi.listed(connection).size <= 1) return null
 
         val screenWidth = mc.window.guiScaledWidth
         val screenHeight = mc.window.guiScaledHeight

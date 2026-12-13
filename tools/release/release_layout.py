@@ -5,12 +5,22 @@ cannot drift apart and no version number is written into either of them.
 """
 import io
 import json
+from pathlib import Path
 import re
 import zipfile
 
 MOD_ID = 'dangomusicce'
 # GitHub Releases carry formal versions only; development builds stay local.
 FORMAL_VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
+
+# Builder directory, filename suffix, Java target, metadata, entry point and client package.
+TARGETS = {
+    "1.7.10": (".", "", 8, "mcmod.info", "DangoMusicCE", "legacy"),
+    "1.18.2": ("forge-1.18.2", "-1.18.2-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
+    "1.20.1": ("forge-1.20.1", "-1.20.1-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
+    "1.21.1": ("neoforge-1.21.1", "+1.21.1-neoforge", 21, "META-INF/neoforge.mods.toml",
+               "neoforge/DangoMusicNeoForge", "platform"),
+}
 
 JAR_LICENSES = [
     'META-INF/LICENSE-DangoMusic-GPL-3.0.txt',
@@ -42,8 +52,12 @@ def require_formal_version(version):
     return version
 
 
-def jar_name(version):
-    return MOD_ID + '-' + version + '.jar'
+def jar_name(version, target):
+    return MOD_ID + '-' + version + TARGETS[target][1] + '.jar'
+
+
+def jar_path(version, target):
+    return Path(TARGETS[target][0]) / 'build/libs' / jar_name(version, target)
 
 
 def source_bundle_name(version):
@@ -57,16 +71,6 @@ def source_root(version):
 def declares_version(build_script, version):
     """True when build.gradle.kts declares exactly this version."""
     return re.findall(r'^version[ \t]*=[ \t]*"([^"]*)"[ \t]*$', build_script, re.MULTILINE) == [version]
-
-
-def check_jar(data, version):
-    """Fail unless the bytes are the installable JAR of this version with its license files and helpers."""
-    with zipfile.ZipFile(io.BytesIO(data)) as jar:
-        check_packaged_resources(jar)
-        info = json.loads(jar.read('mcmod.info'))[0]
-        if info['modid'] != MOD_ID or info['version'] != version:
-            raise ValueError('mcmod.info says %s %s, expected %s %s'
-                             % (info['modid'], info['version'], MOD_ID, version))
 
 
 def check_packaged_resources(jar):

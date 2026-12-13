@@ -6,6 +6,7 @@ import dangomusicce.event.EventHandler
 import dangomusicce.events.TickEvent
 import dangomusicce.events.WorldRenderEndEvent
 import dangomusicce.gfx.CjkStyle
+import dangomusicce.gfx.drawFloatingLyrics
 import dangomusicce.module.Category
 import dangomusicce.module.Module
 import dangomusicce.module.ModuleMeta
@@ -242,32 +243,17 @@ class NearbyModule : Module() {
             }
         }
 
-        DangoClient.gfx.guarded {
-            world.begin()
-            try {
+        val gfx = DangoClient.gfx
+        gfx.guarded {
+            // Occlusion belongs to the viewer, independent of the host's colours and brightness.
+            val exposure = if (style.glow) style.glowStrength.coerceIn(0f, 3f) * 4f else 0f
+            gfx.drawFloatingLyrics(lyrics.worldOcclusion.get(), exposure, style.glowRadius.coerceIn(0f, 1f), false) { glowing ->
                 world.push(rx, ry, rz, yaw, pitch, scale)
                 try {
-                    if (style.glow && DangoClient.gfx.glow.available) {
-                        try {
-                            if (DangoClient.gfx.glow.begin()) {
-                                draw(true)
-                                DangoClient.gfx.glow.end(
-                                    1f, 1f, 1f,
-                                    style.glowStrength.coerceIn(0f, 3f) * 4f,
-                                    style.glowRadius.coerceIn(0f, 1f),
-                                )
-                            }
-                        } catch (t: Throwable) {
-                            DangoClient.gfx.glow.disable(t)
-                        }
-                        world.resync()
-                    }
-                    draw(false)
+                    draw(glowing)
                 } finally {
                     world.pop()
                 }
-            } finally {
-                world.resync()
             }
         }
     }

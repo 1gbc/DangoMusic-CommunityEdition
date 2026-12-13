@@ -12,15 +12,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/release"))
-from release_layout import MOD_ID, check_packaged_resources
+from release_layout import MOD_ID, TARGETS, check_packaged_resources, jar_path
 
-TARGETS = {
-    "1.7.10": (".", "", 8, "mcmod.info", "DangoMusicCE", "legacy"),
-    "1.18.2": ("forge-1.18.2", "-1.18.2-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
-    "1.20.1": ("forge-1.20.1", "-1.20.1-forge", 17, "META-INF/mods.toml", "forge/DangoMusicForge", "platform"),
-    "1.21.1": ("neoforge-1.21.1", "+1.21.1-neoforge", 21, "META-INF/neoforge.mods.toml",
-               "neoforge/DangoMusicNeoForge", "platform"),
-}
 PACK_FORMATS = {"1.18.2": 8, "1.20.1": 15, "1.21.1": 34}
 FOREIGN = {
     "1.7.10": (b"net/neoforged/", b"org/joml/", b"org/lwjgl/glfw/"),
@@ -104,9 +97,8 @@ def check_shaders(jar, target):
 
 
 def verify(target, version, path=None):
-    project, suffix, java, descriptor, entry, backend = TARGETS[target]
-    name = f"{MOD_ID}-{version}{suffix}.jar"
-    path = path or ROOT / project / "build/libs" / name
+    _, _, java, descriptor, entry, backend = TARGETS[target]
+    path = path or ROOT / jar_path(version, target)
     with zipfile.ZipFile(path) as jar:
         entries = jar.namelist()
         names = set(entries)

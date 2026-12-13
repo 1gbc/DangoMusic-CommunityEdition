@@ -59,9 +59,15 @@ public final class DangoMusicForgeClient {
     public static void register() {
         var modBus = FMLJavaModLoadingContext.get().getModEventBus();
         modBus.addListener((RegisterKeyMappingsEvent event) -> ModernKeyBindings.register(event::register));
-        modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(ModernDango::start));
+        modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(() -> {
+            ModernDango.start();
+            EpicFightDance.register();
+        }));
         MinecraftForge.EVENT_BUS.register(ForgeClientEvents.class);
         MinecraftForge.EVENT_BUS.register(DangoMusicForgeClient.class);
+        // Keep animated overlays in the live post pass, outside Gnetum's cached HUD batches.
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, RenderGuiEvent.Post.class,
+                event -> ModernDango.hudPost(event.getGuiGraphics()));
     }
 
     @SubscribeEvent
@@ -73,11 +79,6 @@ public final class DangoMusicForgeClient {
     public static void onScroll(InputEvent.MouseScrollingEvent event) {
         int wheel = (int) Math.round(event.getScrollDelta() * 120.0);
         if (wheel != 0 && ModernDango.mouse(wheel, -1, false)) event.setCanceled(true);
-    }
-
-    @SubscribeEvent
-    public static void onGuiPre(RenderGuiEvent.Pre event) {
-        ModernDango.beginGuiFrame();
     }
 
     @SubscribeEvent
@@ -97,17 +98,15 @@ public final class DangoMusicForgeClient {
     }
 
     @SubscribeEvent
-    public static void onGuiPost(RenderGuiEvent.Post event) {
-        ModernDango.hudPost(event.getGuiGraphics());
-    }
-
-    @SubscribeEvent
-    public static void onHiddenHud(TickEvent.RenderTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    public static void onRenderTick(TickEvent.RenderTickEvent event) {
+        // GUI caches can throttle RenderGuiEvent.Pre independently of Post. Reset once per real frame.
+        if (event.phase == TickEvent.Phase.START) {
+            ModernDango.beginGuiFrame();
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         // F1 skips Gui.render altogether when there is no screen.
         if (mc.options.hideGui && mc.level != null && mc.screen == null) {
-            ModernDango.beginGuiFrame();
             ModernDango.hudPost(new GuiGraphics(mc, mc.renderBuffers().bufferSource()));
         }
     }

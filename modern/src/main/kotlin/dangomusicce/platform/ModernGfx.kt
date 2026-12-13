@@ -16,18 +16,21 @@ import dangomusicce.gfx.ViewAngles
 import dangomusicce.client.RenderCameraPose
 import dangomusicce.gfx.LyricMatrix
 import dangomusicce.gfx.WorldLyricCamera
+import dangomusicce.lyrics.LyricObstacle
 import dangomusicce.lyrics.WallVec3
 import dangomusicce.gfx.WorldView
 import dangomusicce.lyrics.ContrastLayer
 import dangomusicce.lyrics.DeepGlow
 import dangomusicce.lyrics.GlassText
+import dangomusicce.shader.LyricDepth
 import dangomusicce.ui.GlassRenderContext
 import dangomusicce.ui.LayoutBounds
 import net.minecraft.client.Minecraft
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.phys.AABB
 import org.joml.Matrix4f
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL13
-import org.lwjgl.opengl.GL30
 import java.awt.Font
 import java.awt.image.BufferedImage
 import kotlin.math.abs
@@ -98,6 +101,7 @@ object ModernGfx : Gfx {
         } finally {
             VanillaTextBatch.flush()
             VanillaTextBatch.enabled = false
+            VanillaTextBatch.depthTested = false
             Fixed.reset()
             state.restore()
         }
@@ -265,6 +269,7 @@ internal class VanillaText(val text: String, val x: Float, val y: Float, val arg
 
 internal object VanillaTextBatch {
     var enabled = false
+    var depthTested = false
 
     private val shadows = ArrayList<VanillaText>()
     private val texts = ArrayList<VanillaText>()
@@ -281,8 +286,8 @@ internal object VanillaTextBatch {
         if (flushing || (shadows.isEmpty() && texts.isEmpty())) return
         flushing = true
         try {
-            if (shadows.isNotEmpty()) McCompat.drawTexts(shadows)
-            if (texts.isNotEmpty()) McCompat.drawTexts(texts)
+            if (shadows.isNotEmpty()) McCompat.drawTexts(shadows, depthTested)
+            if (texts.isNotEmpty()) McCompat.drawTexts(texts, depthTested)
         } finally {
             shadows.clear()
             texts.clear()
@@ -305,12 +310,25 @@ object ModernWorld : WorldView {
         get() = RenderCameraPose.activeViewEntity(Minecraft.getInstance())?.deltaMovement?.let {
             WallVec3(it.x, it.y, it.z)
         } ?: WallVec3(0.0, 0.0, 0.0)
-    private var depthTested = false
+    private var recordGlowDepth = false
 
     private val camera get() = McCompat.cameraPosition()
     override val cameraX: Double get() = camera.x
     override val cameraY: Double get() = camera.y
     override val cameraZ: Double get() = camera.z
+
+    override fun lyricObstacles(eye: WallVec3, radius: Double): List<LyricObstacle> {
+        val mc = Minecraft.getInstance()
+        val level = mc.level ?: return emptyList()
+        val area = AABB(eye.x - radius, eye.y - radius, eye.z - radius,
+            eye.x + radius, eye.y + radius, eye.z + radius)
+        return level.getEntitiesOfClass(LivingEntity::class.java, area).mapNotNull { actor ->
+            if (actor.isInvisible || !actor.isAlive || actor.isSpectator ||
+                (actor === mc.cameraEntity && mc.options.cameraType.isFirstPerson)) return@mapNotNull null
+            val box = actor.boundingBox
+            LyricObstacle(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+        }
+    }
 
     override fun cameraAngles(): ViewAngles =
         ViewAngles.fromViewBack(basePose.m02().toDouble(), basePose.m12().toDouble(),
@@ -359,33 +377,29 @@ object ModernWorld : WorldView {
             GL11.GL_ONE,
             if (ModernGfx.accumulateAlpha) GL11.GL_ONE_MINUS_SRC_ALPHA else GL11.GL_ZERO,
         )
-        Gl.depthTest(depthTested)
-        if (depthTested) GlStateManager._depthFunc(GL11.GL_LEQUAL)
-        Gl.depthMask(false)
+        Gl.depthTest(VanillaTextBatch.depthTested)
+        if (VanillaTextBatch.depthTested) GlStateManager._depthFunc(GL11.GL_LEQUAL)
+        Gl.depthMask(recordGlowDepth)
         Gl.cull(false)
         Gl.activeTexture(GL13.GL_TEXTURE0)
     }
 
-    override fun begin() {
-        depthTested = false
+    private fun beginText(depthTested: Boolean, recordDepth: Boolean) {
+        // Finish both kinds of glyph before changing the batch's display mode.
+        Imm.flush()
+        VanillaTextBatch.depthTested = depthTested
+        recordGlowDepth = recordDepth
         Fixed.reset(basePose)
         worldState()
         ModernText.reapply = { worldState() }
         VanillaTextBatch.enabled = true
     }
 
-    override fun beginDepthTested(): Boolean {
-        val framebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)
-        if (framebuffer != 0) {
-            val depth = GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
-            if (depth == GL11.GL_NONE) return false
-        }
-        depthTested = true
-        Fixed.reset(basePose)
-        worldState()
-        ModernText.reapply = { worldState() }
-        VanillaTextBatch.enabled = true
+    override fun begin() = beginText(depthTested = false, recordDepth = false)
+
+    override fun beginDepthTested(recordGlowDepth: Boolean): Boolean {
+        if (!LyricDepth.hasDepth(recordGlowDepth)) return false
+        beginText(depthTested = true, recordDepth = recordGlowDepth)
         return true
     }
 
@@ -406,6 +420,7 @@ object ModernWorld : WorldView {
     override fun pop() = Fixed.pop()
 
     override fun resync() {
+        recordGlowDepth = false
         Fixed.color(1f, 1f, 1f, 1f)
         worldState()
     }

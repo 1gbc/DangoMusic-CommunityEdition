@@ -1,9 +1,9 @@
 package dangomusicce.lyrics
 
-import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoLogger
 import dangomusicce.gfx.ContrastPass
 import dangomusicce.legacy.LegacyGfx
+import dangomusicce.shader.LyricDepth
 import dangomusicce.shader.LyricProgram
 import dangomusicce.ui.glass.GlassBackdrop
 import dangomusicce.ui.glass.GlassTarget
@@ -32,15 +32,16 @@ class ContrastLayer : ContrastPass {
     private var failed = false
     private val backdrop by lazy { GlassBackdrop() }
     private val mask = GlassTarget()
+    private val depth = LyricDepth()
 
     private var savedFbo = 0
+    private var savedReadFbo = 0
     private val savedViewport = BufferUtils.createIntBuffer(16)
     private val savedClear = BufferUtils.createFloatBuffer(16)
     private var active = false
 
     private var uMask = -1
     private var uScene = -1
-    private var uScreen = -1
 
     private fun usable(): Boolean {
         if (failed) return false
@@ -55,7 +56,6 @@ class ContrastLayer : ContrastPass {
             program = p
             uMask = GL20.glGetUniformLocation(p, "mask")
             uScene = GL20.glGetUniformLocation(p, "scene")
-            uScreen = GL20.glGetUniformLocation(p, "screen")
             true
         } catch (e: Throwable) {
             DangoLogger.warn("Auto contrast disabled: {}", e.toString())
@@ -64,21 +64,29 @@ class ContrastLayer : ContrastPass {
         }
     }
 
-    override fun begin(): Boolean {
+    override fun begin(): Boolean = begin(false)
+    override fun beginDepthTested(): Boolean = begin(true)
+
+    private fun begin(occlude: Boolean): Boolean {
         if (active || !usable()) return false
-        val w = mc.displayWidth
-        val h = mc.displayHeight
-        if (w <= 0 || h <= 0) return false
         savedFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING)
+        savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)
         savedViewport.clear()
         GL11.glGetInteger(GL11.GL_VIEWPORT, savedViewport)
+        val w = savedViewport[2]
+        val h = savedViewport[3]
+        if (w <= 0 || h <= 0) return false
         val prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
         val scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
         return try {
-            backdrop.capture(frost = false)
+            backdrop.capture(frost = false, viewport = savedViewport)
             mask.ensure(w, h)
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex)
             mask.bind()
+            if (occlude && !depth.copyFrom(savedFbo, savedViewport, w, h)) {
+                restoreScene()
+                return false
+            }
             GL11.glDisable(GL11.GL_SCISSOR_TEST)
             savedClear.clear()
             GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, savedClear)
@@ -93,8 +101,7 @@ class ContrastLayer : ContrastPass {
         } catch (t: Throwable) {
             DangoLogger.warn("Auto contrast disabled after error: {}", t.toString())
             failed = true
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedFbo)
-            restoreViewport()
+            restoreScene()
             false
         }
     }
@@ -111,8 +118,7 @@ class ContrastLayer : ContrastPass {
         GL13.glActiveTexture(GL13.GL_TEXTURE0)
         val prevTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
         try {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedFbo)
-            restoreViewport()
+            restoreScene()
             GL11.glDisable(GL11.GL_DEPTH_TEST)
             GL11.glDisable(GL11.GL_ALPHA_TEST)
             GL11.glDisable(GL11.GL_CULL_FACE)
@@ -127,7 +133,6 @@ class ContrastLayer : ContrastPass {
                 GL20.glUseProgram(program)
                 GL20.glUniform1i(uMask, 0)
                 GL20.glUniform1i(uScene, 1)
-                GL20.glUniform2f(uScreen, mask.width.toFloat(), mask.height.toFloat())
                 GL13.glActiveTexture(GL13.GL_TEXTURE1)
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, backdrop.softTexture)
                 GL13.glActiveTexture(GL13.GL_TEXTURE0)
@@ -161,7 +166,9 @@ class ContrastLayer : ContrastPass {
         }
     }
 
-    private fun restoreViewport() {
+    private fun restoreScene() {
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, savedFbo)
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
         GL11.glViewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
     }
 }

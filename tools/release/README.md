@@ -1,22 +1,25 @@
 # 发行源码与 LGPL 解码库替换
 
-发行页的 `dangomusicce-<版本号>-source-bundle.zip` 包含完整项目源码、构建/安装说明、五项随 JAR 打包的依赖源码、校验值与许可材料。它与 Mod JAR 在同一 Release 下免费提供，接收 JAR 的用户应同时能够下载此包；不要求另付费用。向公众分发 JAR 时，也必须给公众等效源码下载。
+发行页的 `dangomusicce-<版本号>-source-bundle.zip` 包含完整项目源码、构建和安装说明、六项内置依赖的源码、校验值与许可材料。它与四个 Mod JAR 在同一 Release 下免费提供。向公众分发 JAR 时，也必须给公众等效源码下载。
 
-源码包不是玩家安装包。普通玩家只需 `dangomusicce-<版本号>.jar`；Windows 的 Apple Music 与 B 站助手组件已经内置在 JAR 里。
+玩家只需选择与游戏和加载器匹配的[一个安装包](../../docs/MULTIVERSION.md#选一个版本构建)。Windows 的 Apple Music 和 B 站助手已内置在 JAR 里。
 
 ## 生成发行附件
 
-正式版打好标签后，在 GitHub Actions 手动运行 **Stage release assets**，填入标签（例如 `0.6.8`）。它从该标签构建，生成 JAR、源码包和 `SHA256SUMS.txt`，校验后挂到一个**草稿** Release 上，说明取自 `CHANGELOG.md` 里对应版本的小节；确认无误后由维护者手动发布。已经发布的 Release 不会被改动。
+1. 将正式版本号及更新记录随 PR 合入公共分支。等待该合并提交的 **Build** 和 **Modern Minecraft adapters** 两个推送工作流都通过，给同一提交打上正式版本标签。
+2. 在 GitHub Actions 手动运行 **Stage release assets**，填写标签（例如 `0.6.9`）。它按标签提交、默认分支和推送事件查找成功的 CI 记录，下载四个已验证的安装包，再生成源码包和 `SHA256SUMS.txt`。如果产物已过期，重新运行对应提交的构建。
+3. 工作流将六个附件放入草稿，说明取自 `CHANGELOG.md` 对应版本的小节。核对后由维护者发布。工作流不会改写已发布的版本。
 
-版本号和 mod id 只写在 `release_layout.py`、`build.gradle.kts` 和标签里，脚本里没有写死的版本。本地也可以直接运行（在项目根目录）：
+也可以在对应标签的干净检出目录中[构建四个版本](../../docs/MULTIVERSION.md#选一个版本构建)，使用 Python 3.11 或更高版本在项目根目录打包。默认从各构建器的 `build/libs/` 取安装包，也可用 `--jars <目录>` 指定从同一提交的 CI 下载并集中存放的四个 JAR。输出目录应为空。
 
 ```text
 python tools/release/download_sources.py staging/dependency-sources
-python tools/release/package_release.py --revision <40 位提交> --version <版本号> --jar build/libs/dangomusicce-<版本号>.jar --dependency-sources staging/dependency-sources --output staging/assets
+python tools/release/package_release.py --revision <40 位提交> --version <版本号> --dependency-sources staging/dependency-sources --output staging/assets
 python tools/release/verify_release.py staging/assets <版本号>
+python tools/release/release_notes.py <版本号> staging/notes.md
 ```
 
-`download_sources.py` 里固定了五项依赖源码的版本和校验值。升级 JLayer、JOrbis、ZXing 时打包脚本会对照 `core/build.gradle.kts` 报错提醒；Kotlin 标准库和 annotations 的版本由构建插件决定，升级插件后需要手动核对这份清单。
+`download_sources.py` 固定六项依赖的版本和源文件校验值。打包脚本会核对 `core/build.gradle.kts` 和 `gradle/forge.gradle` 中声明的依赖。Forge 1.18.2 另行打包 JOML，其他三个版本无需此项。升级构建插件后需要手动核对 Kotlin 标准库和 annotations 的版本。
 
 ## 修改和重新构建
 

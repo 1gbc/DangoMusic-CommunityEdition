@@ -65,13 +65,13 @@ internal open class GuiGraphicsApi {
         buffers.endBatch()
     }
 
-    fun drawTexts(items: List<VanillaText>) {
+    fun drawTexts(items: List<VanillaText>, depthTested: Boolean) {
         val mc = Minecraft.getInstance()
         val buffers = mc.renderBuffers().bufferSource()
         for (t in items) {
             mc.font.drawInBatch(
                 t.text, t.x, t.y, t.argb, false, t.pose, buffers,
-                Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT,
+                if (depthTested) Font.DisplayMode.NORMAL else Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT,
             )
         }
         BufferUploader.invalidate()

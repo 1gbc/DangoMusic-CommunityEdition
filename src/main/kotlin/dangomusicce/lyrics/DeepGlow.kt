@@ -1,17 +1,16 @@
 package dangomusicce.lyrics
 
-import dangomusicce.client.LegacyClient.mc
 import dangomusicce.DangoLogger
 import dangomusicce.gfx.GlowPass
 import dangomusicce.utils.render.GlCaps
 
 import net.minecraft.client.renderer.OpenGlHelper
+import dangomusicce.shader.LyricDepth
 import dangomusicce.shader.LyricProgram
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
 import org.lwjgl.opengl.GL13
-import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GLContext
@@ -45,15 +44,15 @@ class DeepGlow : GlowPass {
     private var height = 0
     private var maskTex = 0
     private var maskFbo = 0
-    private var maskDepthRbo = 0
-    private var maskDepthStencil = false
-    private var depthBlitFailed = false
+    private val maskDepth = LyricDepth()
+    private var clipHalo = false
     private val levelTex = IntArray(LEVELS)
     private val levelFbo = IntArray(LEVELS)
     private val levelW = IntArray(LEVELS)
     private val levelH = IntArray(LEVELS)
 
     private var savedFbo = 0
+    private var savedReadFbo = 0
     private val savedViewport = BufferUtils.createIntBuffer(16)
     private val savedClear = BufferUtils.createFloatBuffer(16)
     private var active = false
@@ -133,7 +132,7 @@ class DeepGlow : GlowPass {
 
     private fun release() {
         if (maskTex != 0) GL11.glDeleteTextures(maskTex)
-        if (maskDepthRbo != 0) GL30.glDeleteRenderbuffers(maskDepthRbo)
+        maskDepth.release()
         if (maskFbo != 0) OpenGlHelper.func_153174_h(maskFbo)
         for (i in 0 until LEVELS) {
             if (levelTex[i] != 0) GL11.glDeleteTextures(levelTex[i])
@@ -142,8 +141,6 @@ class DeepGlow : GlowPass {
             levelFbo[i] = 0
         }
         maskTex = 0
-        maskDepthRbo = 0
-        maskDepthStencil = false
         maskFbo = 0
     }
 
@@ -157,8 +154,8 @@ class DeepGlow : GlowPass {
         var lw = w
         var lh = h
         for (i in 0 until LEVELS) {
-            lw = max(1, lw / 2)
-            lh = max(1, lh / 2)
+            lw = max(1, (lw + 1) / 2)
+            lh = max(1, (lh + 1) / 2)
             levelW[i] = lw
             levelH[i] = lh
             levelTex[i] = newTexture(lw, lh, true)
@@ -177,56 +174,18 @@ class DeepGlow : GlowPass {
 
     // ---------------------------------------------------------------- 使用
 
-    private fun drainGlErrors() {
-        for (ignored in 0 until 8) {
-            if (GL11.glGetError() == GL11.GL_NO_ERROR) break
-        }
-    }
-
-    private fun detachMaskDepth() {
-        if (maskFbo == 0) return
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
-        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
-        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, 0)
-        if (maskDepthRbo != 0) {
-            GL30.glDeleteRenderbuffers(maskDepthRbo)
-            maskDepthRbo = 0
-        }
-        maskDepthStencil = false
-    }
-
-    private fun ensureMaskDepth(w: Int, h: Int, useStencil: Boolean): Boolean {
-        if (!GLContext.getCapabilities().OpenGL30 || depthBlitFailed) return false
-        if (maskDepthRbo != 0 && maskDepthStencil == useStencil) return true
-        detachMaskDepth()
-        val format = if (useStencil) GL30.GL_DEPTH24_STENCIL8 else GL14.GL_DEPTH_COMPONENT24
-        val attachment = if (useStencil) GL30.GL_DEPTH_STENCIL_ATTACHMENT else GL30.GL_DEPTH_ATTACHMENT
-        val rbo = GL30.glGenRenderbuffers()
-        GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, rbo)
-        GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, format, w, h)
-        GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, 0)
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, maskFbo)
-        GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, rbo)
-        maskDepthRbo = rbo
-        maskDepthStencil = useStencil
-        val ok = isFboComplete() && GL11.glGetError() == GL11.GL_NO_ERROR
-        if (!ok) {
-            drainGlErrors()
-            detachMaskDepth()
-        }
-        return ok
-    }
-
     /** 开始往发光画布上画。返回 false 表示用不了（着色器编译失败等），这时直接跳过发光 */
     override fun begin(): Boolean {
         if (!OpenGlHelper.isFramebufferEnabled() || !ensurePrograms()) return false
-        val w = mc.displayWidth
-        val h = mc.displayHeight
-        if (w <= 0 || h <= 0) return false
-
+        clipHalo = false
         savedFbo = GL11.glGetInteger(0x8CA6 /* GL_FRAMEBUFFER_BINDING */)
+        if (GLContext.getCapabilities().OpenGL30) savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)
         savedViewport.clear()
         GL11.glGetInteger(GL11.GL_VIEWPORT, savedViewport)
+        // Scale the mask to the actual world render target, including shader-pack render scales.
+        val w = savedViewport[2]
+        val h = savedViewport[3]
+        if (w <= 0 || h <= 0) return false
 
         val prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
         ensureTargets(w, h)
@@ -239,77 +198,29 @@ class DeepGlow : GlowPass {
         savedClear.clear()
         GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, savedClear)
         GL11.glClearColor(0f, 0f, 0f, 0f)
+        val scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
+        if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST)
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
+        if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST)
         GL11.glClearColor(savedClear.get(0), savedClear.get(1), savedClear.get(2), savedClear.get(3))
         active = true
         return true
     }
 
-    override fun beginDepthTested(): Boolean {
-        if (!OpenGlHelper.isFramebufferEnabled() || !ensurePrograms() ||
-            depthBlitFailed || !GLContext.getCapabilities().OpenGL30
-        ) return false
-        val w = mc.displayWidth
-        val h = mc.displayHeight
-        if (w <= 0 || h <= 0) return false
-
-        savedFbo = GL11.glGetInteger(0x8CA6 /* GL_FRAMEBUFFER_BINDING */)
-        savedViewport.clear()
-        GL11.glGetInteger(GL11.GL_VIEWPORT, savedViewport)
-
-        val prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D)
-        ensureTargets(w, h)
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex)
-
-        drainGlErrors()
-        val preferStencil = if (savedFbo == 0) true else {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedFbo)
-            val stencilType = GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
-            )
-            val ok = GL11.glGetError() == GL11.GL_NO_ERROR
-            drainGlErrors()
-            ok && stencilType != GL11.GL_NONE
-        }
-
-        val scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
-        if (scissorWas) GL11.glDisable(GL11.GL_SCISSOR_TEST)
-        var blitted = false
-        try {
-            for (useStencil in booleanArrayOf(preferStencil, !preferStencil)) {
-                if (!ensureMaskDepth(w, h, useStencil)) continue
-                drainGlErrors()
-                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedFbo)
-                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, maskFbo)
-                GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST)
-                if (GL11.glGetError() == GL11.GL_NO_ERROR) {
-                    blitted = true
-                    break
-                }
-                drainGlErrors()
-            }
-        } finally {
-            if (scissorWas) GL11.glEnable(GL11.GL_SCISSOR_TEST)
-        }
-
-        if (!blitted) {
-            detachMaskDepth()
-            depthBlitFailed = true
-            OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
+    override fun beginDepthTested(clipHalo: Boolean): Boolean {
+        if (!GLContext.getCapabilities().OpenGL30 || !begin()) return false
+        if ((clipHalo && !floatFormat) || !maskDepth.copyFrom(savedFbo, savedViewport, width, height)) {
+            abort()
             return false
         }
-
-        OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, maskFbo)
-        GL11.glViewport(0, 0, w, h)
-        savedClear.clear()
-        GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, savedClear)
-        GL11.glClearColor(0f, 0f, 0f, 0f)
-        if (scissorWas) GL11.glDisable(GL11.GL_SCISSOR_TEST)
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT)
-        if (scissorWas) GL11.glEnable(GL11.GL_SCISSOR_TEST)
-        GL11.glClearColor(savedClear.get(0), savedClear.get(1), savedClear.get(2), savedClear.get(3))
-        active = true
+        this.clipHalo = clipHalo
         return true
+    }
+
+    private fun restoreScene() {
+        OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
+        if (GLContext.getCapabilities().OpenGL30) GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo)
+        GL11.glViewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
     }
 
     /**
@@ -324,6 +235,7 @@ class DeepGlow : GlowPass {
         val caps = GlCaps.save()
 
         GL11.glDisable(GL11.GL_DEPTH_TEST)
+        GL11.glDepthMask(false)
         GL11.glDisable(GL11.GL_ALPHA_TEST)
         GL11.glDisable(GL11.GL_CULL_FACE)
         GL11.glDisable(GL11.GL_SCISSOR_TEST)
@@ -353,7 +265,7 @@ class DeepGlow : GlowPass {
                 GL11.glViewport(0, 0, levelW[i], levelH[i])
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, srcTex)
                 GL20.glUniform2f(uDownTexel, 1f / srcW, 1f / srcH)
-                quad()
+                if (i == 0) maskDepth.downsample(progDown, clipHalo, ::quad) else quad()
                 srcTex = levelTex[i]
                 srcW = levelW[i]
                 srcH = levelH[i]
@@ -374,9 +286,10 @@ class DeepGlow : GlowPass {
             }
 
             // 合成到原来的画面上（加法混合）
-            OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
-            GL11.glViewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
+            restoreScene()
             GL20.glUseProgram(progComp)
+            GL20.glUniform1i(GL20.glGetUniformLocation(progComp, "clipHalo"), if (clipHalo) 1 else 0)
+            if (clipHalo) GL11.glEnable(GL11.GL_DEPTH_TEST)
             GL20.glUniform1i(uCompTex, 0)
             GL20.glUniform3f(uCompTint, r, g, b)
             GL20.glUniform1f(uCompExposure, exposure)
@@ -384,8 +297,7 @@ class DeepGlow : GlowPass {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, levelTex[0])
             quad()
         } finally {
-            OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
-            GL11.glViewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
+            restoreScene()
             GL20.glUseProgram(0)
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0)
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
@@ -401,8 +313,7 @@ class DeepGlow : GlowPass {
     fun abort() {
         if (!active) return
         active = false
-        OpenGlHelper.func_153171_g(OpenGlHelper.field_153198_e, savedFbo)
-        GL11.glViewport(savedViewport.get(0), savedViewport.get(1), savedViewport.get(2), savedViewport.get(3))
+        restoreScene()
     }
 
     private fun quad() {

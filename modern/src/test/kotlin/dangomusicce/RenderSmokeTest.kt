@@ -84,6 +84,7 @@ class RenderSmokeTest {
             assertTrue(feather in 30..180 && feather < peak, "Rain ripple has no smooth feather")
             assertEquals(0, greenAt(128), "Rain ripple center must stay open")
             verifyFontTextures()
+            verifyLyricOcclusion()
             saved.restore()
             McCompat.popModelView()
             McCompat.popScreenProjection()
