@@ -17,6 +17,7 @@ import dangomusicce.music.NeteaseTrack
 import dangomusicce.music.NeteaseApi
 import dangomusicce.music.NeteaseQuality
 import dangomusicce.music.NeteaseStream
+import dangomusicce.music.fallbackNotice
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.ShadowStyle
 import dangomusicce.ui.ShapeStyle
@@ -702,7 +703,8 @@ internal class PlayerBar(private val screen: MusicScreen, private val module: Ne
 
     /**
      * 音质菜单和播放顺序、音量菜单共用弹出动画（从入口处展开，内容淡入、上浮），
-     * 当前流 / 输出 / 请求的音质三行说明，下面是可选的音质，选中的一项高亮并打勾
+     * 当前流 / 输出 / 请求的音质三行说明，实际档位低于请求档位时再加一到两行原因，
+     * 下面是可选的音质，选中的一项高亮并打勾
      */
     private fun drawQualityMenu(bar: LayoutBounds) {
         val preferred = module.preferredQuality
@@ -712,7 +714,17 @@ internal class PlayerBar(private val screen: MusicScreen, private val module: Ne
         val accent = if (appleStyle) APPLE_CONTROL_BLUE else RED
         val width = if (appleStyle) minOf(260f, (ui.lw - 16f).coerceAtLeast(1f)) else 260f
         val rowH = 30f
-        val height = 92f + tiers.size * rowH + 8f
+        val plainHeight = 92f + tiers.size * rowH + 8f
+        // 菜单底边贴着播放栏，原因行让它向上长，各档位留在原处；上方放不下时少显示，不把档位挤下去
+        val reason = stream?.fallbackNotice()
+        val room = ((bar.y - CONTROL_POPUP_GAP - 8f - plainHeight - 2f) / 12f).toInt()
+        val notice = when {
+            reason == null || room < 1 -> emptyList()
+            room == 1 -> listOf(ui.trim(reason, width - 28f, 9.5f))
+            else -> ui.wrap2(reason, width - 28f, 9.5f)
+        }
+        val noticeH = if (notice.isEmpty()) 0f else notice.size * 12f + 2f
+        val height = plainHeight + noticeH
         val left = if (appleStyle) (qualityButton.right - width).coerceIn(8f, (ui.lw - width - 8f).coerceAtLeast(8f))
             else (qualityButton.right - width).coerceAtMost(bar.right - width - 8f).coerceAtLeast(bar.x + 8f)
         val target = LayoutBounds(left, max(8f, bar.y - height - CONTROL_POPUP_GAP), width, height)
@@ -732,9 +744,12 @@ internal class PlayerBar(private val screen: MusicScreen, private val module: Ne
             } else I18n.text("Audio output inactive")
             ui.text(ui.trim(details, content.width - 28f, 9.5f), content.x + 14f, content.y + 50f, 9.5f, Theme.TEXT_SECONDARY)
             ui.text(I18n.format("Requested · %s", I18n.text(preferred.label)), content.x + 14f, content.y + 64f, 9.5f, Theme.TEXT_SECONDARY)
-            ui.ctx.drawShape(LayoutBounds(content.x + 14f, content.y + 84f, content.width - 28f, 1f), ShapeStyle(PopupLook.divider, 0.5f))
+            for ((i, line) in notice.withIndex()) {
+                ui.text(line, content.x + 14f, content.y + 78f + i * 12f, 9.5f, Theme.TEXT_SECONDARY)
+            }
+            ui.ctx.drawShape(LayoutBounds(content.x + 14f, content.y + 84f + noticeH, content.width - 28f, 1f), ShapeStyle(PopupLook.divider, 0.5f))
             for ((i, tier) in tiers.withIndex()) {
-                val row = LayoutBounds(content.x + 8f, content.y + 92f + i * rowH, content.width - 16f, rowH - 4f)
+                val row = LayoutBounds(content.x + 8f, content.y + 92f + noticeH + i * rowH, content.width - 16f, rowH - 4f)
                 val selected = tier == preferred
                 val rowRadius = PopupLook.ROW_RADIUS
                 if (selected) ui.card(row, PopupLook.selected, rowRadius)

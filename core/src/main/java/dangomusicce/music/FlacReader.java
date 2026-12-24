@@ -39,8 +39,11 @@ public final class FlacReader implements java.io.Closeable {
             && bytes[pos + 4] == 'A' && bytes[pos + 5] == 'G' && bytes[pos + 6] == 'E' && bytes[pos + 7] == 'X';
     }
 
+    /** Positions are counted in bits with an int. */
+    public static final int MAX_BYTES = Integer.MAX_VALUE / 8;
+
     public FlacReader(byte[] bytes) {
-        require(bytes.length <= 64 * 1024 * 1024, "FLAC input exceeds download limit");
+        require(bytes.length <= MAX_BYTES, "FLAC input exceeds the reader's range");
         input = new Bits(bytes);
         int id3Offset = skipId3v2(bytes);
         if (id3Offset > 0) input.seek(id3Offset);

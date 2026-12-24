@@ -87,32 +87,58 @@ object NeteaseDiskCache {
         }
     }
 
-    internal fun key(id: Long, quality: NeteaseQuality, session: String): String {
-        val bytes = "$id:${quality.id}:$session".toByteArray(Charsets.UTF_8)
+    /**
+     * [spare] names a second place for the same request. It is used while the main entry was written by a session
+     * with more memory and cannot be loaded here, so that entry stays for a session that can.
+     */
+    internal fun key(id: Long, quality: NeteaseQuality, session: String, spare: Boolean = false): String {
+        val bytes = ("$id:${quality.id}:$session" + if (spare) ":spare" else "").toByteArray(Charsets.UTF_8)
         return MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
     internal fun contains(key: String): Boolean = Files.isRegularFile(directory.resolve("$key.audio"))
 
+    /** What an entry holds, read from its first bytes. */
+    internal class Entry(val stream: NeteaseStream, val gain: Float, val peak: Float, val bytes: Int)
+
+    private fun entry(input: DataInputStream, file: Path): Entry {
+        if (input.readInt() != MAGIC) throw IOException("Invalid cache version")
+        val tier = input.readUTF()
+        val stream = NeteaseStream(NeteaseQuality.values().firstOrNull { it.id == tier }, input.readLong(), input.readUTF())
+        val gain = input.readFloat()
+        val peak = input.readFloat()
+        val size = input.readInt()
+        if (size < 10_000 || size > Files.size(file)) throw IOException("Invalid cache length")
+        return Entry(stream, gain, peak, size)
+    }
+
+    /** Tier and size of an entry without loading its audio. A damaged entry reads as absent. */
     @Synchronized
-    internal fun read(key: String): Pair<NeteaseApi.SongUrl, ByteArray>? {
+    internal fun peek(key: String): Entry? {
+        val file = directory.resolve("$key.audio")
+        if (!Files.isRegularFile(file)) return null
+        return try {
+            DataInputStream(Files.newInputStream(file).buffered()).use { entry(it, file) }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    /** An intact entry over [limit] is left in place and reads as absent: another session may have the memory for it. */
+    @Synchronized
+    internal fun read(key: String, limit: Int): Pair<NeteaseApi.SongUrl, ByteArray>? {
         val file = directory.resolve("$key.audio")
         if (!Files.isRegularFile(file)) return null
         return try {
             val result = DataInputStream(Files.newInputStream(file).buffered()).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Invalid cache version")
-                val tier = input.readUTF()
-                val stream = NeteaseStream(NeteaseQuality.values().firstOrNull { it.id == tier }, input.readLong(), input.readUTF())
-                val gain = input.readFloat()
-                val peak = input.readFloat()
-                val size = input.readInt()
-                if (size !in 10_000..NeteaseApi.MAX_AUDIO_BYTES || size > Files.size(file)) throw IOException("Invalid cache length")
+                val entry = entry(input, file)
+                if (entry.bytes > limit) return null
                 val checksum = input.readLong()
-                val bytes = ByteArray(size)
+                val bytes = ByteArray(entry.bytes)
                 input.readFully(bytes)
                 if (input.read() != -1 || checksum != checksum(bytes)) throw IOException("Corrupt audio cache")
-                NeteaseApi.SongUrl("", false, gain, peak, neteaseStream = stream) to bytes
+                NeteaseApi.SongUrl("", false, entry.gain, entry.peak, neteaseStream = entry.stream) to bytes
             }
             runCatching { Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis())) }
             result
@@ -126,7 +152,7 @@ object NeteaseDiskCache {
     internal fun write(key: String, url: NeteaseApi.SongUrl, bytes: ByteArray, downloadGeneration: Long) {
         if (downloadGeneration != generation) return
         val stream = url.neteaseStream ?: return
-        if (url.trialOnly || url.replaced || bytes.size !in 10_000..NeteaseApi.MAX_AUDIO_BYTES ||
+        if (url.trialOnly || url.replaced || bytes.size < 10_000 ||
             Mp3Probe.kind(bytes) !in setOf("flac", "ogg-vorbis", "id3", "mpeg-like")) return
         Files.createDirectories(directory)
         val temp = Files.createTempFile(directory, "audio-", ".tmp")

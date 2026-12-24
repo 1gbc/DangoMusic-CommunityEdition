@@ -1089,7 +1089,7 @@ object MusicPlayer {
         }
         // If the file disagrees with the response, don't attach the response's quality label.
         if (reported.format.isNotEmpty() && format != reported.format && !(format == "vorbis" && reported.format == "ogg")) {
-            return NeteaseStream(null, 0L, format)
+            return reported.copy(quality = null, bitrate = 0L, format = format)
         }
         if (reported.quality?.let { it >= NeteaseQuality.LOSSLESS } == true && format in setOf("mp3", "vorbis")) {
             return reported.copy(quality = null, format = format)
