@@ -517,6 +517,12 @@ Original audio	原音模式
 Bypass volume normalization and in-game environment effects	绕过音量均衡与游戏环境音效
 Output · %s-bit · %d Hz · %s	输出 · %s 位 · %d Hz · %s
 Requested · %s	请求档位 · %s
+%s is %d MB; the game's memory allows %d MB	%s文件 %d MB，游戏当前的内存只能载入 %d MB
+%s is %d MB; this player loads at most %d MB	%s文件 %d MB，本播放器最多载入 %d MB
+NetEase did not offer %s for this account or track	网易云没有为此账号或这首歌提供%s
+Network or service error while requesting %s	请求%s时网络或服务出错
+%s came in an audio format this player cannot play	%s的音频格式本播放器暂不支持
+Not enough game memory to load this audio.	游戏内存不足，无法载入这个音源。
 Audio output inactive	音频输出尚未打开
 Show instrumental sections	显示前奏、间奏和尾声
 Label the intro, interlude and outro in KTV mode	在 KTV 模式的无人声区间显示提示

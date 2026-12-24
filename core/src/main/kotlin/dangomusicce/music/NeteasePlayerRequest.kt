@@ -22,14 +22,16 @@ internal object NeteasePlayerRequest {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec("e82ckenh8dichen8".toByteArray(Charsets.US_ASCII), "AES"))
         return cipher.doFinal(plain.toByteArray(Charsets.UTF_8)).joinToString("") { "%02X".format(it.toInt() and 255) }
     }
-    fun post(body: JsonObject, cookies: String): JsonObject? = postPath(PATH, body, cookies)
+    /** [patienceMs] shortens both timeouts for a caller that already has something to play; 0 keeps the defaults. */
+    fun post(body: JsonObject, cookies: String, patienceMs: Int = 0): JsonObject? = postPath(PATH, body, cookies, patienceMs)
 
     fun cloudLyric(body: JsonObject, cookies: String): JsonObject? = postPath("/api/cloud/lyric/get", body, cookies)
 
-    private fun postPath(path: String, body: JsonObject, cookies: String): JsonObject? {
+    private fun postPath(path: String, body: JsonObject, cookies: String, patienceMs: Int = 0): JsonObject? {
         val conn = URL("https://interface.music.163.com/eapi" + path.removePrefix("/api")).openConnection() as HttpURLConnection
         try {
-            conn.connectTimeout = 8000; conn.readTimeout = 15000
+            conn.connectTimeout = if (patienceMs > 0) minOf(8000, patienceMs) else 8000
+            conn.readTimeout = if (patienceMs > 0) minOf(15000, patienceMs) else 15000
             conn.instanceFollowRedirects = false; conn.requestMethod = "POST"; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             conn.setRequestProperty("Cookie", cookies)
