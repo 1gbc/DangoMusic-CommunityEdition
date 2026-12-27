@@ -520,6 +520,8 @@ Requested · %s	请求档位 · %s
 %s is %d MB; the game's memory allows %d MB	%s文件 %d MB，游戏当前的内存只能载入 %d MB
 %s is %d MB; this player loads at most %d MB	%s文件 %d MB，本播放器最多载入 %d MB
 NetEase did not offer %s for this account or track	网易云没有为此账号或这首歌提供%s
+NetEase returned a lower tier when asked for %s	请求%s时，网易云直接返回了较低音质
+NetEase returned no recognizable tier for %s	请求%s时，网易云返回的音质标记无法识别
 Network or service error while requesting %s	请求%s时网络或服务出错
 %s came in an audio format this player cannot play	%s的音频格式本播放器暂不支持
 Not enough game memory to load this audio.	游戏内存不足，无法载入这个音源。
