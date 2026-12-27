@@ -203,7 +203,7 @@ object NeteaseApi {
                     addProperty("lv", -1); addProperty("kv", -1)
                     addProperty("tv", -1); addProperty("rv", -1)
                     addProperty("yv", -1); addProperty("yrv", -1)
-                }, cookieHeader())
+                }, cookie())
             }
         },
         catalog = { dangomusicce.lyrics.LyricsProvider.neteaseLyricById(it) },
@@ -535,8 +535,9 @@ object NeteaseApi {
     class SongUrl @JvmOverloads constructor(
         val url: String, val trialOnly: Boolean, val gainDb: Float = 0f, val peak: Float = 0f,
         val replaced: Boolean = false, val neteaseStream: NeteaseStream? = null,
+        val expectedBytes: Long = 0L,
     ) {
-        internal fun withStream(stream: NeteaseStream?) = SongUrl(url, trialOnly, gainDb, peak, replaced, stream)
+        internal fun withStream(stream: NeteaseStream?) = SongUrl(url, trialOnly, gainDb, peak, replaced, stream, expectedBytes)
     }
 
     /**
@@ -590,7 +591,8 @@ object NeteaseApi {
         if (track.cloud) throw SourceAccessException("No playable cloud audio was returned. Check this upload in the official NetEase client.")
         alternativeVersion(track.id)?.let { alt ->
             playerUrl(alt, quality, active)?.let { found ->
-                return SongUrl(found.url, found.trialOnly, found.gainDb, found.peak, replaced = true, neteaseStream = found.neteaseStream)
+                return SongUrl(found.url, found.trialOnly, found.gainDb, found.peak, replaced = true,
+                    neteaseStream = found.neteaseStream, expectedBytes = found.expectedBytes)
             }
         }
         return SongUrl("https://music.163.com/song/media/outer/url?id=${track.id}.mp3", false)
@@ -598,7 +600,7 @@ object NeteaseApi {
 
     private fun playerUrl(id: Long, quality: NeteaseQuality, active: () -> Boolean, aliases: List<Long> = emptyList()): SongUrl? = NeteasePlayback({ stage, body ->
         if (!active()) throw java.util.concurrent.CancellationException()
-        if (stage == "v1") NeteasePlayerRequest.post(body, cookieHeader())
+        if (stage == "v1") NeteasePlayerRequest.post(body, cookie())
         else getJson("https://music.163.com/api/song/enhance/player/url?ids=" + enc("[$id]") + "&br=" + body.number("br"))
     }, loggedIn).resolve(id, aliases, quality)
 
@@ -613,7 +615,7 @@ object NeteaseApi {
             val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
             if (left < 200L) throw java.net.SocketTimeoutException()
             // Connecting and reading each get half of what is left.
-            NeteasePlayerRequest.post(body, cookieHeader(), (left / 2L).toInt())
+            NeteasePlayerRequest.post(body, cookie(), (left / 2L).toInt())
         }, loggedIn).better(id, emptyList(), quality, cached)
     }
 
@@ -770,7 +772,7 @@ object NeteaseApi {
             override fun better(tier: NeteaseQuality, cached: NeteaseQuality?) = betterTier(track.id, tier, cached, active)
             override fun download(url: SongUrl): ByteArray? {
                 progress(0)
-                return requestAudio(url.url, active, timeoutSeconds, progress)
+                return requestAudio(url.url, active, timeoutSeconds, url.expectedBytes, progress)
             }
         }
         return NeteaseAudioFetch(source).fetch(
@@ -780,15 +782,24 @@ object NeteaseApi {
 
     internal fun cacheRequestedAudio(track: NeteaseTrack, quality: NeteaseQuality, active: () -> Boolean): Boolean {
         val key = audioCacheKey(track, quality) ?: return false
-        return downloadTrack(track, quality, active, exact = true) {} != null && NeteaseDiskCache.contains(key)
+        val downloaded = downloadTrack(track, quality, active, exact = true) {} ?: return false
+        fun ready(slot: String): Boolean {
+            val entry = NeteaseDiskCache.peek(slot) ?: return false
+            return entry.bytes == downloaded.second.size && entry.bytes <= AudioLimits.trackBytes &&
+                entry.stream.quality == downloaded.first.neteaseStream?.quality
+        }
+        return ready(key) || audioCacheKey(track, quality, spare = true)?.let(::ready) == true
     }
 
     internal fun requestAudio(url: String, active: () -> Boolean, progress: (Int) -> Unit): ByteArray? =
         requestAudio(url, active, 75L, progress)
 
     /** [timeoutSeconds]：整首下载的总时限（预取不赶时间，可以给得更长）；超过 64 MiB 的文件按 [AudioPace] 延长 */
-    internal fun requestAudio(url: String, active: () -> Boolean, timeoutSeconds: Long, progress: (Int) -> Unit): ByteArray? {
-        val transfer = AudioTransfer(active, progress, timeoutSeconds)
+    internal fun requestAudio(url: String, active: () -> Boolean, timeoutSeconds: Long, progress: (Int) -> Unit): ByteArray? =
+        requestAudio(url, active, timeoutSeconds, 0L, progress)
+
+    private fun requestAudio(url: String, active: () -> Boolean, timeoutSeconds: Long, expectedBytes: Long, progress: (Int) -> Unit): ByteArray? {
+        val transfer = AudioTransfer(active, progress, timeoutSeconds, expectedBytes)
         return try {
             try {
                 requestOnce(url, "*/*", AudioLimits.trackBytes, transfer)
@@ -811,16 +822,22 @@ object NeteaseApi {
     private class TrackBuffer(size: Int) : ByteArrayOutputStream(size) {
         val capacity get() = buf.size
         fun bytes(): ByteArray = if (count == buf.size) buf else toByteArray()
+
+        // Unknown-length responses can grow, but ByteArrayOutputStream's doubling must not exceed the cap.
+        fun append(bytes: ByteArray, length: Int, limit: Int) {
+            if (count + length > buf.size && buf.size > limit / 2) buf = buf.copyOf(limit)
+            write(bytes, 0, length)
+        }
     }
 
-    private class AudioTransfer(val active: () -> Boolean, val progress: (Int) -> Unit, timeoutSeconds: Long = 75L) {
+    private class AudioTransfer(
+        val active: () -> Boolean, val progress: (Int) -> Unit, timeoutSeconds: Long, val expectedBytes: Long,
+    ) {
         private val pace = AudioPace(TimeUnit.SECONDS.toNanos(timeoutSeconds), System.nanoTime())
         private var lastPercent = -1
         var buffer = TrackBuffer(64 * 1024)
             private set
-        /** Until the length is known, and for a response that never gives one, the buffer grows by copying. */
-        var limit = AudioLimits.FLOOR.toInt()
-            private set
+        private var limit = 0
         private var total = -1L
         private var validator: String? = null
 
@@ -833,6 +850,7 @@ object NeteaseApi {
         }
 
         fun begin(connection: HttpURLConnection, code: Int, maxBytes: Int) {
+            limit = maxBytes
             if (code == 206) {
                 val range = CONTENT_RANGE.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
                 val start = range?.groupValues?.get(1)?.toLongOrNull()
@@ -843,12 +861,12 @@ object NeteaseApi {
                 }
             } else {
                 lastPercent = -1
-                total = connection.contentLengthLong
+                val announced = connection.contentLengthLong
+                total = if (announced > 0L) announced else expectedBytes.takeIf { it > 0L } ?: -1L
+                if (total > limit) throw AudioSizeFailure(total, limit.toLong())
                 validator = connection.getHeaderField("ETag")?.takeUnless { it.startsWith("W/") }
                     ?: connection.getHeaderField("Last-Modified")
-                limit = if (total > 0) maxBytes else minOf(maxBytes, AudioLimits.FLOOR.toInt())
-                if (total > limit) throw SourceAccessException("网易云音源超过下载大小限制。")
-                pace.expect(total, System.nanoTime())
+                pace.expect(if (total > 0L) total else limit.toLong(), System.nanoTime())
                 val size = if (total > 0) total.toInt() else 64 * 1024
                 if (buffer.capacity == size) buffer.reset() else {
                     // Let go of the old buffer first, so the two are never alive together.
@@ -858,7 +876,6 @@ object NeteaseApi {
                     }
                 }
             }
-            if (total > limit) throw SourceAccessException("网易云音源超过下载大小限制。")
         }
 
         fun check() {
@@ -866,7 +883,11 @@ object NeteaseApi {
             if (pace.expired(System.nanoTime(), buffer.size().toLong())) throw java.net.SocketTimeoutException()
         }
 
-        fun report() {
+        fun append(bytes: ByteArray, length: Int) {
+            val received = buffer.size().toLong() + length
+            if (received > limit) throw AudioSizeFailure(received, limit.toLong())
+            if (total > 0 && received > total) throw SourceAccessException("网易云音源长度与声明不符，请重试。")
+            buffer.append(bytes, length, limit)
             if (total <= 0) return
             val percent = (100L * buffer.size() / total).toInt().coerceIn(0, 100)
             if (percent == lastPercent) return
@@ -924,18 +945,20 @@ object NeteaseApi {
                 }
                 audio?.begin(conn, code, maxBytes)
                 conn.inputStream.use { input ->
-                    val out = audio?.buffer ?: ByteArrayOutputStream()
+                    val out = if (audio == null) ByteArrayOutputStream() else null
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         audio?.check()
                         val n = input.read(buf)
                         if (n < 0) break
-                        out.write(buf, 0, n)
-                        if (out.size() > (audio?.limit ?: maxBytes)) return null
-                        audio?.report()
+                        if (audio != null) audio.append(buf, n)
+                        else {
+                            if (out!!.size().toLong() + n > maxBytes) return null
+                            out.write(buf, 0, n)
+                        }
                     }
                     audio?.finish()
-                    return audio?.buffer?.bytes() ?: out.toByteArray()
+                    return audio?.buffer?.bytes() ?: out!!.toByteArray()
                 }
             } finally {
                 conn.disconnect()

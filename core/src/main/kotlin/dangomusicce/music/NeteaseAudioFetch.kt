@@ -6,6 +6,9 @@ import java.util.concurrent.CancellationException
 /** A media server answered the download with an HTTP error. */
 internal class AudioHttpFailure(val code: Int, val host: String, message: String) : SourceAccessException(message)
 
+/** The media server, or the bytes actually read, exceeded the size allowed for this track. */
+internal class AudioSizeFailure(val bytes: Long, val limit: Long) : SourceAccessException("网易云音源超过下载大小限制。")
+
 /**
  * One track's audio: from the disk cache when that can serve the request, from NetEase otherwise.
  *
@@ -69,8 +72,11 @@ internal class NeteaseAudioFetch @JvmOverloads constructor(
         val generation = NeteaseDiskCache.generation
         if (!active()) throw CancellationException()
         val main = key?.let { NeteaseDiskCache.peek(it) }
-        val slot = if (main != null && main.bytes > limit && spareKey != null) spareKey else key
-        val entry = (if (slot == key) main else slot?.let { NeteaseDiskCache.peek(it) })?.takeIf { it.bytes <= limit }
+        val spare = if (main == null || main.bytes > limit) spareKey?.let { NeteaseDiskCache.peek(it) } else null
+        // LRU eviction can remove the oversized main file while the smaller copy is still in use.
+        val useSpare = spareKey != null && (main != null && main.bytes > limit || spare != null && spare.bytes <= limit)
+        val slot = if (useSpare) spareKey else key
+        val entry = (if (useSpare) spare else main)?.takeIf { it.bytes <= limit }
         if (slot != null && entry != null) {
             val cached = entry.stream.quality
             if (cached != null && cached >= quality) {
@@ -82,8 +88,12 @@ internal class NeteaseAudioFetch @JvmOverloads constructor(
                 val verdict = recheck(track, slot, quality, cached)
                 var why = verdict.why
                 if (verdict.url != null) {
-                    replace(track, slot, verdict.url, generation, active)?.let { return it }
-                    why = Why(NeteaseFallback.NETWORK)
+                    try {
+                        replace(track, slot, verdict.url, generation, active)?.let { return it }
+                        why = Why(NeteaseFallback.NETWORK)
+                    } catch (error: AudioSizeFailure) {
+                        why = Why(NeteaseFallback.TOO_LARGE, error.bytes, error.limit)
+                    }
                     rechecks.settle(slot, why, RETRY_MS)
                 }
                 read(slot, active)?.let { hit ->
@@ -96,17 +106,21 @@ internal class NeteaseAudioFetch @JvmOverloads constructor(
         }
         var tier = quality
         var refreshed = false
-        var failure: AudioHttpFailure? = null
+        var failure: SourceAccessException? = null
+        var obstacle: Why? = null
         while (active()) {
             val url = source.resolve(tier) ?: break
             if (exact && (url.trialOnly || url.replaced)) return null
             try {
                 val audio = source.download(url) ?: return null
                 if (!active()) throw CancellationException()
-                // After a refusal by the media server this is a tier below the one first asked for.
-                val result = if (tier == quality) url else stepped(url, quality)
+                val result = obstacle?.let { stepped(url, quality, it) } ?: url
                 if (slot != null) store(slot, result, audio, generation)
                 return result to audio
+            } catch (error: AudioSizeFailure) {
+                DangoLogger.info("NetEase download too large: track={} stage={} size={} limit={}", track, tier.id, error.bytes, error.limit)
+                failure = error
+                if (obstacle == null) obstacle = Why(NeteaseFallback.TOO_LARGE, error.bytes, error.limit)
             } catch (error: AudioHttpFailure) {
                 DangoLogger.warn(
                     "NetEase audio download failed: track={} requested={} returned={} route={} host={} HTTP {}",
@@ -119,10 +133,13 @@ internal class NeteaseAudioFetch @JvmOverloads constructor(
                     refreshed = true
                     continue
                 }
-                val effective = minOf(tier.ordinal, url.neteaseStream?.quality?.ordinal ?: tier.ordinal)
-                if (effective == 0 || url.neteaseStream == null) break
-                tier = NeteaseQuality.values()[effective - 1]
+                if (obstacle == null) obstacle = Why(NeteaseFallback.NETWORK)
             }
+            val stream = url.neteaseStream ?: break
+            if (tier == quality && stream.fallback != null) obstacle = Why(stream.fallback, stream.skippedBytes, stream.limitBytes)
+            val effective = minOf(tier.ordinal, stream.quality?.ordinal ?: tier.ordinal)
+            if (effective == 0) break
+            tier = NeteaseQuality.values()[effective - 1]
         }
         if (!active()) throw CancellationException()
         failure?.let { throw it }
@@ -167,24 +184,27 @@ internal class NeteaseAudioFetch @JvmOverloads constructor(
     private fun replace(
         track: Long, slot: String, url: NeteaseApi.SongUrl, generation: Long, active: () -> Boolean,
     ): Pair<NeteaseApi.SongUrl, ByteArray>? {
-        val audio = try {
-            source.download(url)
+        return try {
+            val audio = source.download(url)
+            if (!active()) throw CancellationException()
+            if (audio == null) return null
+            store(slot, url, audio, generation)
+            url to audio
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: AudioSizeFailure) {
             throw e
         } catch (e: Exception) {
             DangoLogger.warn("NetEase cached track={} kept: the better tier did not download ({})", track, e.javaClass.simpleName)
             null
         }
-        if (!active()) throw CancellationException()
-        if (audio == null) return null
-        store(slot, url, audio, generation)
-        return url to audio
     }
 
-    private fun stepped(url: NeteaseApi.SongUrl, quality: NeteaseQuality): NeteaseApi.SongUrl {
+    private fun stepped(url: NeteaseApi.SongUrl, quality: NeteaseQuality, why: Why): NeteaseApi.SongUrl {
         val stream = url.neteaseStream ?: return url
         if (stream.quality?.let { it >= quality } == true) return url
-        return url.withStream(stream.copy(requested = quality, fallback = NeteaseFallback.NETWORK, skippedBytes = 0L, limitBytes = 0L))
+        return url.withStream(stream.copy(requested = quality, fallback = why.reason,
+            skippedBytes = why.skippedBytes, limitBytes = why.limitBytes))
     }
 
     private fun store(slot: String, url: NeteaseApi.SongUrl, audio: ByteArray, generation: Long) {

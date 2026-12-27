@@ -97,8 +97,6 @@ object NeteaseDiskCache {
             .joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
-    internal fun contains(key: String): Boolean = Files.isRegularFile(directory.resolve("$key.audio"))
-
     /** What an entry holds, read from its first bytes. */
     internal class Entry(val stream: NeteaseStream, val gain: Float, val peak: Float, val bytes: Int)
 
@@ -137,7 +135,9 @@ object NeteaseDiskCache {
                 val checksum = input.readLong()
                 val bytes = ByteArray(entry.bytes)
                 input.readFully(bytes)
-                if (input.read() != -1 || checksum != checksum(bytes)) throw IOException("Corrupt audio cache")
+                if (input.read() != -1 || checksum != checksum(bytes) || !playable(entry.stream, bytes)) {
+                    throw IOException("Corrupt audio cache")
+                }
                 NeteaseApi.SongUrl("", false, entry.gain, entry.peak, neteaseStream = entry.stream) to bytes
             }
             runCatching { Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis())) }
@@ -149,11 +149,22 @@ object NeteaseDiskCache {
         }
     }
 
+    private fun playable(stream: NeteaseStream, bytes: ByteArray): Boolean {
+        val kind = Mp3Probe.kind(bytes)
+        if (stream.format == "flac" || (stream.quality ?: NeteaseQuality.STANDARD) >= NeteaseQuality.LOSSLESS) {
+            if (kind != "flac") return false
+        }
+        return kind in setOf("flac", "ogg-vorbis", "id3", "mpeg-like") && Mp3Probe.decodable(bytes)
+    }
+
     internal fun write(key: String, url: NeteaseApi.SongUrl, bytes: ByteArray, downloadGeneration: Long) {
-        if (downloadGeneration != generation) return
         val stream = url.neteaseStream ?: return
-        if (url.trialOnly || url.replaced || bytes.size < 10_000 ||
-            Mp3Probe.kind(bytes) !in setOf("flac", "ogg-vorbis", "id3", "mpeg-like")) return
+        if (url.trialOnly || url.replaced) return
+        // HTTP 200 can still be a short error page or a damaged file. Validate before replacing a good copy.
+        if (bytes.size < 10_000 || url.expectedBytes > 0L && bytes.size.toLong() != url.expectedBytes || !playable(stream, bytes)) {
+            throw SourceAccessException("网易云未提供有效的音频数据。")
+        }
+        if (downloadGeneration != generation) return
         Files.createDirectories(directory)
         val temp = Files.createTempFile(directory, "audio-", ".tmp")
         try {

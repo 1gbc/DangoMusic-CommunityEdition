@@ -61,24 +61,25 @@ internal class NeteasePlayback @JvmOverloads constructor(
             }
             val root = try { request(if (tier == null) "legacy" else "v1", body) }
                 catch (_: SocketTimeoutException) {
+                    DangoLogger.warn("NetEase playback stage={} track={} timed out", level, id)
                     note(NeteaseFallback.NETWORK)
                     unreachable = true
                     if (tier == null) break else continue
                 }
                 catch (_: java.io.IOException) {
-                    DangoLogger.warn("NetEase playback stage={} transport failed", level)
+                    DangoLogger.warn("NetEase playback stage={} track={} transport failed", level, id)
                     note(NeteaseFallback.NETWORK)
                     unreachable = true
                     continue
                 }
             if (root == null) {
-                DangoLogger.warn("NetEase playback stage={} no response", level)
+                DangoLogger.warn("NetEase playback stage={} track={} no response", level, id)
                 note(NeteaseFallback.NETWORK)
                 unreachable = true
                 continue
             }
             val code = root.number("code")
-            DangoLogger.info("NetEase playback stage={} code={}", level, code)
+            DangoLogger.info("NetEase playback stage={} code={} track={} recheck={}", level, code, id, above != null)
             refused(code)
             if (code != 200L) {
                 note(NeteaseFallback.NETWORK)
@@ -88,19 +89,26 @@ internal class NeteasePlayback @JvmOverloads constructor(
             val rows = root.array("data")
             val row = rows.firstOrNull { it.isJsonObject && it.asJsonObject.number("id") in accepted }?.asJsonObject
             if (row == null) {
-                DangoLogger.warn("NetEase playback stage={} rows={} match=false", level, rows.size())
+                DangoLogger.warn("NetEase playback stage={} rows={} match=false track={}", level, rows.size(), id)
                 note(NeteaseFallback.NOT_OFFERED)
                 continue
             }
             val format = row.text("type").lowercase(java.util.Locale.ROOT)
             val label = if (format.isEmpty()) "unspecified" else if (format in setOf("mp3", "ogg", "vorbis", "flac", "aac", "m4a", "opus", "wav")) format else "other"
-            DangoLogger.info("NetEase playback stage={} itemCode={} hasUrl={} format={} preview={}", level, row.number("code"), row.text("url").isNotEmpty(), label, row.get("freeTrialInfo")?.isJsonObject == true)
+            val itemCode = row.number("code")
+            val size = row.number("size")
+            DangoLogger.info("NetEase playback stage={} itemCode={} hasUrl={} format={} preview={} track={} size={} limit={}",
+                level, itemCode, row.text("url").isNotEmpty(), label, row.get("freeTrialInfo")?.isJsonObject == true, id, size, maxBytes)
+            refused(itemCode)
+            if (itemCode in 500L..599L) {
+                note(NeteaseFallback.NETWORK)
+                unreachable = true
+                continue
+            }
             val foreign = row.text("url").isNotEmpty() && format.isNotEmpty() && format !in setOf("mp3", "ogg", "vorbis", "flac")
             if (foreign) unsupported = true
-            refused(row.number("code"))
-            val size = row.number("size")
             if (size > maxBytes) {
-                DangoLogger.info("NetEase playback stage={} skipped: size={} limit={}", level, size, maxBytes)
+                DangoLogger.info("NetEase playback stage={} skipped: size={} limit={} track={}", level, size, maxBytes, id)
                 note(NeteaseFallback.TOO_LARGE, size)
                 continue
             }
@@ -109,6 +117,9 @@ internal class NeteasePlayback @JvmOverloads constructor(
                 note(if (foreign) NeteaseFallback.FORMAT else NeteaseFallback.NOT_OFFERED)
                 continue
             }
+            DangoLogger.info("NetEase playback result={} quality={} bitrate={} format={} track={} stage={} rate={}",
+                if (result.trialOnly) "preview" else "full", result.neteaseStream?.quality?.id ?: "unknown",
+                row.number("br"), label, id, level, row.number("sr"))
             if (!result.trialOnly) {
                 val full = labelled(result, quality, reason, skipped)
                 val stream = full.neteaseStream
@@ -125,7 +136,7 @@ internal class NeteasePlayback @JvmOverloads constructor(
         val stream = url.neteaseStream ?: return url
         if (stream.quality?.let { it >= requested } == true) return url
         // Asked for one tier and given another: the service chose that, unless something got in the way before.
-        val why = reason ?: NeteaseFallback.NOT_OFFERED
+        val why = reason ?: if (stream.quality == null) NeteaseFallback.UNKNOWN_TIER else NeteaseFallback.LOWER_TIER
         val large = why == NeteaseFallback.TOO_LARGE
         return url.withStream(stream.copy(requested = requested, fallback = why,
             skippedBytes = if (large) skipped else 0L, limitBytes = if (large) maxBytes else 0L))
@@ -148,8 +159,7 @@ internal class NeteasePlayback @JvmOverloads constructor(
         fun number(key: String) = row.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
         val level = row.text("level")
         val stream = NeteaseStream(NeteaseQuality.values().firstOrNull { it.id == level }, row.number("br"), type)
-        DangoLogger.info("NetEase playback result={} quality={} bitrate={} format={}", if (trial) "preview" else "full",
-            stream.quality?.id ?: "unknown", stream.bitrate, type.ifEmpty { "unknown" })
-        return NeteaseApi.SongUrl(url, trial, number("gain"), number("peak"), neteaseStream = stream)
+        return NeteaseApi.SongUrl(url, trial, number("gain"), number("peak"), neteaseStream = stream,
+            expectedBytes = if (trial) 0L else row.number("size").coerceAtLeast(0L))
     }
 }

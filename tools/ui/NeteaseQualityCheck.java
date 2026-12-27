@@ -32,6 +32,7 @@ public final class NeteaseQualityCheck {
         limitFollowsTheHeap();
         oversizedTierIsSkippedWithItsSize();
         serviceAnswersWithALowerTier();
+        itemErrorsDoNotSettleAsMissingAudio();
         timeoutFallsToTheNextTier();
         unknownLevelPlaysWithoutALabel();
         unsupportedContainer();
@@ -95,7 +96,18 @@ public final class NeteaseQualityCheck {
         NeteaseStream stream = new NeteasePlayback(service, true, 192 * MIB).resolve(SONG, NO_ALIASES, NeteaseQuality.MASTER).getNeteaseStream();
         check(service.asked.size() == 1, "the service's own choice ends the walk");
         check(stream.getQuality() == NeteaseQuality.LOSSLESS && stream.getRequested() == NeteaseQuality.MASTER
-            && stream.getFallback() == NeteaseFallback.NOT_OFFERED, "a lower tier chosen by NetEase is reported as not offered");
+            && stream.getFallback() == NeteaseFallback.LOWER_TIER, "a direct downgrade is distinct from a missing stream");
+    }
+
+    private static void itemErrorsDoNotSettleAsMissingAudio() {
+        JsonObject failed = row("jymaster", "flac", 0);
+        failed.addProperty("code", 503);
+        failed.remove("url");
+        Service service = new Service().answer("jymaster", failed).answer("hires", row("lossless", "flac", 41636683));
+        NeteasePlayback.Found found = new NeteasePlayback(service, true, 255 * MIB)
+            .better(SONG, NO_ALIASES, NeteaseQuality.MASTER, NeteaseQuality.LOSSLESS);
+        check(found.getUnreachable() && found.getReason() == NeteaseFallback.NETWORK, "an item error is a transient service failure");
+        check(found.getUrl().getExpectedBytes() == 41636683L, "labelling a lower stream retains the expected file length");
     }
 
     private static void timeoutFallsToTheNextTier() {
@@ -116,7 +128,7 @@ public final class NeteaseQualityCheck {
         NeteaseStream stream = url.getNeteaseStream();
         check(!url.getTrialOnly() && stream.getQuality() == null && stream.getBitrate() == 999000L && stream.getFormat().equals("flac"),
             "a level this client does not know still plays");
-        check(stream.getRequested() == NeteaseQuality.MASTER && stream.getFallback() == NeteaseFallback.NOT_OFFERED,
+        check(stream.getRequested() == NeteaseQuality.MASTER && stream.getFallback() == NeteaseFallback.UNKNOWN_TIER,
             "and is not mistaken for the requested tier");
     }
 
@@ -170,6 +182,8 @@ public final class NeteaseQualityCheck {
             check("超清母带文件 150 MB，游戏当前的内存只能载入 128 MB".equals(NeteaseQualityKt.fallbackNotice(large)), "Chinese size notice");
             check("超清母带文件 300 MB，本播放器最多载入 255 MB".equals(NeteaseQualityKt.fallbackNotice(ceiling)), "Chinese ceiling notice");
             check("网易云没有为此账号或这首歌提供超清母带".equals(NeteaseQualityKt.fallbackNotice(stream(NeteaseFallback.NOT_OFFERED, 0, 0))), "Chinese service notice");
+            check("请求超清母带时，网易云直接返回了较低音质".equals(NeteaseQualityKt.fallbackNotice(stream(NeteaseFallback.LOWER_TIER, 0, 0))), "Chinese direct downgrade");
+            check("请求超清母带时，网易云返回的音质标记无法识别".equals(NeteaseQualityKt.fallbackNotice(stream(NeteaseFallback.UNKNOWN_TIER, 0, 0))), "Chinese unknown tier");
             check("请求超清母带时网络或服务出错".equals(NeteaseQualityKt.fallbackNotice(stream(NeteaseFallback.NETWORK, 0, 0))), "Chinese network notice");
             check("超清母带的音频格式本播放器暂不支持".equals(NeteaseQualityKt.fallbackNotice(stream(NeteaseFallback.FORMAT, 0, 0))), "Chinese format notice");
             check(NeteaseQualityKt.fallbackNotice(new NeteaseStream(NeteaseQuality.MASTER, 4_000_000L, "flac")) == null,

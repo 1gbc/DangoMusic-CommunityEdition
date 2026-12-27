@@ -1,4 +1,5 @@
 import java.nio.file.Files;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
@@ -6,6 +7,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import dangomusicce.music.AudioHttpFailure;
+import dangomusicce.music.AudioSizeFailure;
 import dangomusicce.music.NeteaseApi;
 import dangomusicce.music.NeteaseAudioFetch;
 import dangomusicce.music.NeteaseDiskCache;
@@ -32,9 +34,11 @@ public final class NeteaseCacheCheck {
         lowerTierIsCheckedNotDownloadedAgain();
         unansweredCheckPlaysTheCache();
         failedUpgradeKeepsTheCache();
+        oversizedDownloadStepsDown();
         unknownCachedTier();
         largerEntrySurvivesASmallerLimit();
         refusedDownloadStepsDown();
+        invalidUpgradeKeepsTheCache();
         System.out.println("Cached NetEase audio is rechecked without repeated downloads.");
     }
 
@@ -135,6 +139,48 @@ public final class NeteaseCacheCheck {
         check(Arrays.equals(upgraded.getSecond(), master) && session.service.counts(1, 2, 3), "it is tried again later");
     }
 
+    private static void invalidUpgradeKeepsTheCache() throws Exception {
+        Session session = new Session('8');
+        byte[] playable = audio(11, 12_000);
+        session.service.resolved.put(MASTER, url("lossless", LOSSLESS, MASTER, NeteaseFallback.NETWORK));
+        session.service.files.put("lossless", playable);
+        session.play();
+        Path file = directory.resolve(session.key + ".audio");
+        byte[] original = Files.readAllBytes(file);
+        byte[] corrupt = new byte[24_000];
+        System.arraycopy(playable, 0, corrupt, 0, 4);
+        for (Object response : new Object[] { "<html>failed</html>".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                corrupt, audio(12, 20_000), new AudioSizeFailure(LIMIT + 1, LIMIT) }) {
+            NeteaseApi.SongUrl offered = new NeteaseApi.SongUrl("https://media.invalid/master", false, 0f, 0f, false,
+                new NeteaseStream(MASTER, 5_729_691L, "flac"), 24_000L);
+            session.service.better = found(offered, null, false);
+            session.service.files.put("master", response);
+            Pair<NeteaseApi.SongUrl, byte[]> result = session.play();
+            check(tier(result) == LOSSLESS && Arrays.equals(result.getSecond(), playable), "keep the playable copy");
+            check(Arrays.equals(Files.readAllBytes(file), original), "invalid upgrade did not modify the file");
+            check(stream(result).getFallback() == (response instanceof AudioSizeFailure ? NeteaseFallback.TOO_LARGE : NeteaseFallback.NETWORK),
+                "show the reason the upgrade could not be used");
+            int count = session.service.downloads;
+            session.play();
+            check(session.service.downloads == count, "do not retry a damaged response on every play");
+            session.later(NeteaseAudioFetch.RETRY_MS + 1);
+        }
+        session.service.files.put("master", audio(13, 24_000));
+        check(tier(session.play()) == MASTER, "a valid upgrade can still replace the file");
+    }
+
+    private static void oversizedDownloadStepsDown() {
+        Session session = new Session('c');
+        session.service.resolved.put(MASTER, url("master", MASTER, null, null));
+        session.service.resolved.put(HIRES, url("hires", HIRES, null, null));
+        session.service.files.put("master", new AudioSizeFailure(2L * LIMIT, LIMIT));
+        session.service.files.put("hires", audio(14, 25_000));
+        NeteaseStream stream = stream(session.fetch.fetch(2L, null, null, MASTER, false, PLAYING));
+        check(stream.getQuality() == HIRES && stream.getRequested() == MASTER && stream.getFallback() == NeteaseFallback.TOO_LARGE &&
+              stream.getSkippedBytes() == 2L * LIMIT && stream.getLimitBytes() == LIMIT && session.service.counts(2, 0, 2),
+              "an oversize response from the media server steps down with size information");
+    }
+
     private static void unknownCachedTier() {
         Session session = new Session('3');
         byte[] odd = audio(6, 12_000), master = audio(7, 14_000);
@@ -175,6 +221,11 @@ public final class NeteaseCacheCheck {
 
         Pair<NeteaseApi.SongUrl, byte[]> large = roomy.play();
         check(Arrays.equals(large.getSecond(), master) && roomy.service.counts(1, 0, 1), "a session with the memory still plays the larger entry");
+        Files.delete(main);
+        Session offline = new Session('5', 100_000);
+        offline.service.refusal = new SourceAccessException("offline");
+        check(Arrays.equals(offline.play().getSecond(), lossless) && offline.service.counts(0, 1, 0),
+            "the smaller copy survives independent eviction of the main file");
     }
 
     private static void refusedDownloadStepsDown() {
@@ -262,12 +313,18 @@ public final class NeteaseCacheCheck {
         return new NeteasePlayback.Found(url, reason, 0L, 0L, unreachable, false);
     }
 
-    /** Small enough for the regression heap, and shaped like FLAC so the cache accepts it. */
-    private static byte[] audio(int tag, int size) {
-        byte[] bytes = new byte[size];
-        bytes[0] = 'f'; bytes[1] = 'L'; bytes[2] = 'a'; bytes[3] = 'C';
-        bytes[8] = (byte) tag;
-        return bytes;
+    /** 192 stereo samples of silence, a variable metadata block and one constant FLAC frame with valid CRCs. */
+    static byte[] audio(int tag, int size) {
+        ByteBuffer out = ByteBuffer.allocate(size);
+        out.putInt(0x664c6143).putInt(34);
+        out.putShort((short) 192).putShort((short) 192);
+        out.position(18);
+        out.putLong((44100L << 44) | (1L << 41) | (15L << 36) | 192L);
+        out.position(42);
+        out.putInt(0x82000000 | (size - 46 - 14)).putInt(0x444d4345).put((byte) tag);
+        out.position(size - 14);
+        out.putInt(0xfff81918).putShort((short) 0xed).putInt(0).putShort((short) 0).putShort((short) 0x9bba);
+        return out.array();
     }
 
     private static NeteaseStream stream(Pair<NeteaseApi.SongUrl, byte[]> played) {
