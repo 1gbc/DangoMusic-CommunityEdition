@@ -3046,6 +3046,13 @@ class LyricsModule : Module() {
         }
     }
 
+    /** 列表停在哪一句：空白行（LRC 里间奏、尾奏的标记）退回前面刚唱完的那一句，前面没有就是 -1（歌名那一行） */
+    private fun cockpitIndexAt(lyrics: Lyrics, pos: Long): Int {
+        var index = lyrics.indexAt(pos)
+        while (index >= 0 && lyrics.lines[index].text.isBlank()) index--
+        return index
+    }
+
     /** 侧边歌词列表：当前歌词、进度和设置交给 [SideLyrics] 画（玻璃字、透视倾斜、发光、逐字点亮） */
     private fun drawSide(e: HudRenderEvent?, s: NowPlaying?) {
         val platform = DangoClient.platform
@@ -3060,13 +3067,7 @@ class LyricsModule : Module() {
             val detector = lyrics?.lines?.takeIf { lines -> lines.isNotEmpty() }?.let { lines ->
                 timingDetectorFor(lines, durationMs)
             }
-            val state = detector?.resolve(pos)
-            val inInterlude = state is WallSongState.Interlude &&
-                (state.endExclusiveMs == Long.MAX_VALUE || state.endExclusiveMs - pos > 1_000L)
-            val activeIdx = when (state) {
-                is WallSongState.Line -> state.index
-                else -> lyrics?.indexAt(pos) ?: -1
-            }
+            val activeIdx = lyrics?.let { cockpitIndexAt(it, pos) } ?: -1
             val activeCharTimes = if (activeIdx >= 0 && lyrics != null && detector != null) {
                 val activeLine = lyrics.lines[activeIdx]
                 if (activeLine.words.isNullOrEmpty() && activeLine.text.isNotBlank()) {
@@ -3089,7 +3090,8 @@ class LyricsModule : Module() {
                 accent = if (shown) cover.accent else CoverArt.DEFAULT_ACCENT,
                 palette = if (shown) cover.palette else emptyList(),
                 beat = playbackBeatPulse(playbackPositionMs()),
-                visible = sideVisible() && !platform.chatOpen && (!inInterlude || previewRow >= 0 || pointerX >= 0),
+                // 常驻的滚动列表：间奏、尾奏时停在刚唱完的那一句，不像墙面 / 3D 歌词那样清场
+                visible = sideVisible() && !platform.chatOpen,
                 previewRow = previewRow,
                 pointerX = pointerX,
                 pointerY = pointerY,
@@ -3158,7 +3160,7 @@ class LyricsModule : Module() {
         val lyrics = currentKey?.let { lyricsFor(it) } ?: return true
         val rows = lyrics.lines.size
         if (rows == 0) return true
-        val currentRow = (lyrics.indexAt(songPos.toLong()) + 1).coerceIn(0, rows)
+        val currentRow = (cockpitIndexAt(lyrics, songPos.toLong()) + 1).coerceIn(0, rows)
         // 记的是固定的行号：唱到下一句时，正在看的那一行不会跟着挪
         previewRow = ((if (previewRow >= 0 && previewKey == currentKey) previewRow else currentRow) - Integer.signum(wheel)).coerceIn(0, rows)
         previewKey = currentKey
