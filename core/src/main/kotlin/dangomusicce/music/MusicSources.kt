@@ -7,11 +7,16 @@ import java.security.MessageDigest
 
 /** Persistent provider names; never use a process-local counter as a song identifier. */
 enum class MusicSource(val key: String, val label: String) {
-    NETEASE("netease", "NetEase"), QQ("qq", "QQ Music"), APPLE("apple", "Apple Music");
+    NETEASE("netease", "NetEase"), QQ("qq", "QQ Music"), APPLE("apple", "Apple Music"),
+    QISHUI("qishui", "汽水音乐");
 
-    val configId: Int get() = if (this == APPLE) 3 else ordinal
+    val configId: Int get() = when (this) {
+        APPLE -> 3
+        QISHUI -> 4
+        else -> ordinal
+    }
     companion object {
-        val selectable = listOf(NETEASE, APPLE)
+        val selectable = listOf(NETEASE, QISHUI, APPLE)
 
         fun fromConfig(id: Int) = selectable.firstOrNull { it.configId == id } ?: NETEASE
     }
@@ -98,6 +103,7 @@ object MusicSources {
         MusicSource.NETEASE -> netease
         MusicSource.QQ -> QqMusicSource
         MusicSource.APPLE -> AppleMusicSource
+        MusicSource.QISHUI -> QishuiMusicSource
     }
 
     /** Compatibility ID for existing numeric UI fields. Identity is always [NeteaseTrack.key]. */

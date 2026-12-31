@@ -16,6 +16,13 @@ if (providers.gradleProperty("jsonKeyNames").getOrElse("false").toBoolean()) {
     tasks.processResources { exclude("assets/dangomusicce/lang/*.lang") }
 }
 
+tasks.processResources {
+    from(rootProject.file("tools/qishui-helper")) {
+        include("qishui-helper.js")
+        into("assets/dangomusicce/qishui-helper")
+    }
+}
+
 kotlin.jvmToolchain(targetJvm)
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
 

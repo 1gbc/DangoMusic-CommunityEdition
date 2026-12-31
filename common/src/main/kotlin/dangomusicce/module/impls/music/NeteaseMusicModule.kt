@@ -41,7 +41,7 @@ import dangomusicce.platform.PlayerKeyBinding
 class NeteaseMusicModule : Module() {
 
     @ModuleValue("Music source", "Select a music provider")
-    private val musicSource = IntValue(0, 3, 0)
+    private val musicSource = IntValue(0, 4, 0)
 
     @ModuleValue("Apple library hidden entries", "")
     internal val appleLibraryHidden = IntValue(0, 4095, 0)

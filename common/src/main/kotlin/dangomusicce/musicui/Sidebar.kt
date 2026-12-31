@@ -14,6 +14,7 @@ import dangomusicce.music.CloudDrives
 import dangomusicce.music.MusicSource
 import dangomusicce.music.MusicSources
 import dangomusicce.music.NativeAccounts
+import dangomusicce.music.QishuiMusicSource
 import dangomusicce.platform.Keys
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.Vec2
@@ -462,8 +463,15 @@ internal class Sidebar(private val screen: MusicScreen, private val hiddenLibrar
     private fun mix(a: Color, b: Color, t: Float) =
         Color(lerp(a.r, b.r, t), lerp(a.g, b.g, t), lerp(a.b, b.b, t), lerp(a.a, b.a, t))
 
-    private fun loggedIn(source: MusicSource): Boolean =
-        if (source == MusicSource.APPLE) dangomusicce.music.AppleWebPlayer.authorized else if (source == MusicSource.NETEASE) NeteaseApi.loggedIn else NativeAccounts.get(source) != null
+    private fun loggedIn(source: MusicSource): Boolean = when (source) {
+        MusicSource.APPLE -> dangomusicce.music.AppleWebPlayer.authorized
+        MusicSource.NETEASE -> NeteaseApi.loggedIn
+        MusicSource.QISHUI -> QishuiMusicSource.loggedIn
+        else -> NativeAccounts.get(source) != null
+    }
+
+    /** The Qishui helper reuses the official client's login; there is no separate logout here. */
+    private fun canLogOutSource(source: MusicSource): Boolean = source != MusicSource.QISHUI && loggedIn(source)
 
     /** 账号栏：头像 + 昵称（没登录时是"登录 xx"），右边是当前音源，点开菜单切换音源 / 退出登录 */
     private fun drawAccount(side: LayoutBounds) {
@@ -494,7 +502,8 @@ internal class Sidebar(private val screen: MusicScreen, private val hiddenLibrar
             else LayoutBounds(ub.x + 6f, ub.y + 6f, 28f, 28f)
         val source = MusicSources.selected
         val native = source != MusicSource.NETEASE
-        val account = if (native) NativeAccounts.get(source) else null
+        val qishui = source == MusicSource.QISHUI
+        val account = if (native && !qishui) NativeAccounts.get(source) else null
 
         // 右边的音源按钮：当前音源名 + ⇄；登记在整行前面，点它只开关菜单
         val chipLabel = I18n.text(source.label)
@@ -509,12 +518,28 @@ internal class Sidebar(private val screen: MusicScreen, private val hiddenLibrar
         ui.hits += chip to { menuOpen = !menuOpen }
 
         val textW = chip.x - 8f - (av.right + 10f)
-        if (if (native) account != null else NeteaseApi.loggedIn) {
-            val aurl = if (native) account!!.avatarUrl else NeteaseApi.avatarUrl
-            val avatarKey = if (native) "u:${source.key}:${account!!.userId}:$aurl" else "u:${NeteaseApi.userId}"
+        val signedIn = when {
+            qishui -> QishuiMusicSource.loggedIn
+            native -> account != null
+            else -> NeteaseApi.loggedIn
+        }
+        if (signedIn) {
+            val aurl = when {
+                qishui -> QishuiMusicSource.avatarUrl
+                native -> account!!.avatarUrl
+                else -> NeteaseApi.avatarUrl
+            }
+            val avatarKey = when {
+                qishui -> "u:${source.key}:$aurl"
+                native -> "u:${source.key}:${account!!.userId}:$aurl"
+                else -> "u:${NeteaseApi.userId}"
+            }
             ui.drawCover(av, if (aurl.isEmpty()) null else CoverCache.rounded(avatarKey, aurl, 0.5f), 14f)
-            val who = if (native) account!!.nickname.ifEmpty { I18n.text(source.label) + " · " + account.userId }
-                else NeteaseApi.nickname.ifEmpty { I18n.text("Logged in") }
+            val who = when {
+                qishui -> QishuiMusicSource.nickname.ifEmpty { source.label }
+                native -> account!!.nickname.ifEmpty { I18n.text(source.label) + " · " + account.userId }
+                else -> NeteaseApi.nickname.ifEmpty { I18n.text("Logged in") }
+            }
             ui.text(ui.trim(who, textW, 12f), av.right + 10f, ub.y + 14f, 12f, Theme.TEXT_PRIMARY)
         } else {
             // 没登录：只有头像 + "登录"这一块是按钮，不是整行
@@ -534,7 +559,7 @@ internal class Sidebar(private val screen: MusicScreen, private val hiddenLibrar
 
     /** 音源菜单的上沿（菜单高度：三个音源 + 已登录时的分隔线和"退出登录"） */
     private fun menuTop(side: LayoutBounds): Float {
-        val h = 8f + MusicSource.selectable.size * MENU_ITEM_H + (if (loggedIn(MusicSources.selected)) 9f + MENU_ITEM_H else 0f) + 8f
+        val h = 8f + MusicSource.selectable.size * MENU_ITEM_H + (if (canLogOutSource(MusicSources.selected)) 9f + MENU_ITEM_H else 0f) + 8f
         return side.bottom - 46f - 6f - h
     }
 
@@ -583,7 +608,7 @@ internal class Sidebar(private val screen: MusicScreen, private val hiddenLibrar
         val sources = MusicSource.selectable
         val itemH = MENU_ITEM_H
         val textSize = if (apple) APPLE_MENU_TEXT_SIZE else 12f
-        val canLogOut = loggedIn(current)
+        val canLogOut = canLogOutSource(current)
         val full = LayoutBounds(side.x + 6f, menuTop(side), side.width - 12f, 0f)
         // 液态玻璃底：圆角、斜面和折射跟着当前大小走，小的时候也不会变形
         val r = kotlin.math.min(14f, menu.height / 2f)
