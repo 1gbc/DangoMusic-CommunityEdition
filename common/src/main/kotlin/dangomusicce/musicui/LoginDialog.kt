@@ -9,6 +9,7 @@ import dangomusicce.music.NeteaseLogin
 import dangomusicce.music.NativeLogin
 import dangomusicce.music.MusicSource
 import dangomusicce.music.MusicSources
+import dangomusicce.music.QishuiMusicSource
 import dangomusicce.platform.Keys
 import dangomusicce.ui.LayoutBounds
 import dangomusicce.ui.ShapeStyle
@@ -37,12 +38,15 @@ internal class LoginDialog(private val screen: MusicScreen) {
         showing = true
         provider = MusicSources.selected
         if (provider == MusicSource.APPLE) { dangomusicce.music.AppleWebPlayer.startNative(); return }
+        if (provider == MusicSource.QISHUI) return
         if (native) NativeLogin.start(provider) else NeteaseLogin.start()
     }
 
     fun close() {
         showing = false
-        if (native) NativeLogin.cancel() else NeteaseLogin.cancel()
+        if (provider != MusicSource.QISHUI) {
+            if (native) NativeLogin.cancel() else NeteaseLogin.cancel()
+        }
         val textures = DangoClient.gfx.textures
         qrLoc?.let(textures::delete)
         qrLoc = null
@@ -51,6 +55,7 @@ internal class LoginDialog(private val screen: MusicScreen) {
 
     /** 新二维码生成后传成贴图（每帧调用，没变化就什么都不做） */
     fun uploadQr() {
+        if (provider == MusicSource.QISHUI) return
         val img = image ?: return
         val version = if (native) NativeLogin.qrVersion else NeteaseLogin.qrVersion
         if (version == qrUploaded && uploadedProvider == provider) return
@@ -63,6 +68,7 @@ internal class LoginDialog(private val screen: MusicScreen) {
 
     fun draw() {
         if (provider == MusicSource.APPLE) { drawApple(); return }
+        if (provider == MusicSource.QISHUI) { drawQishui(); return }
         val ctx = ui.ctx
         hits.clear()
         val state = this.state
@@ -163,6 +169,46 @@ internal class LoginDialog(private val screen: MusicScreen) {
                 }
             }
         }
+    }
+
+    private fun drawQishui() {
+        hits.clear()
+        val ctx = ui.ctx
+        ctx.drawShape(LayoutBounds(0f, 0f, ui.lw, ui.lh), ShapeStyle(Color(0f, 0f, 0f, 0.45f)))
+        val w = 440f
+        val h = 260f
+        val box = LayoutBounds((ui.lw - w) / 2f, (ui.lh - h) / 2f, w, h)
+        ctx.drawGlass(box, Theme.GLASS_WINDOW)
+        ui.text(I18n.text("Log in") + " · 汽水音乐", box.x + 20f, box.y + 20f, 18f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
+        val closeB = LayoutBounds(box.right - 38f, box.y + 14f, 24f, 24f)
+        ctx.drawShape(closeB, ShapeStyle(if (ui.hover(closeB)) Theme.CARD_HOVER else Theme.CARD, 12f))
+        ui.text("x", closeB.x + 8.5f, closeB.y + 7f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        hits += closeB to { close() }
+
+        val lines = if (QishuiMusicSource.loggedIn) {
+            listOf("已检测到汽水音乐登录状态。", "点击「重新检测」刷新你的歌单。")
+        } else {
+            listOf(
+                "汽水音乐使用本机官方客户端的登录状态。",
+                "请先打开 Windows 版汽水音乐并扫码登录，",
+                "然后回到这里点击「重新检测」。无需在游戏内再次扫码。",
+            )
+        }
+        lines.forEachIndexed { index, line ->
+            ui.text(line, box.x + 20f, box.y + 62f + index * 20f, 12f, Theme.TEXT_PRIMARY)
+        }
+        val retryLabel = "重新检测"
+        val backLabel = "返回播放器"
+        val retryWidth = ui.width(retryLabel, 12f, Theme.FONT_MEDIUM) + 30f
+        val backWidth = ui.width(backLabel, 12f, Theme.FONT_MEDIUM) + 30f
+        val retry = LayoutBounds(box.x + 20f, box.bottom - 48f, retryWidth, 28f)
+        val back = LayoutBounds(retry.right + 10f, retry.y, backWidth, 28f)
+        ctx.drawShape(retry, ShapeStyle(RED, 14f))
+        ui.text(retryLabel, retry.x + 15f, retry.y + 9f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        hits += retry to { close(); Library.refreshAll() }
+        ctx.drawShape(back, ShapeStyle(if (ui.hover(back)) Theme.CARD_HOVER else Theme.CARD, 14f))
+        ui.text(backLabel, back.x + 15f, back.y + 9f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        hits += back to { close() }
     }
 
     fun mouseClicked(mx: Int, my: Int, button: Int) {

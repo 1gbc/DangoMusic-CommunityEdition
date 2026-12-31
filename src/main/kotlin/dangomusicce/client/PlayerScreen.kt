@@ -88,6 +88,11 @@ internal class PlayerScreen(private val parent: GuiScreen?) : GuiScreen() {
             2 -> {
                 when {
                     source == MusicSource.APPLE -> AppleWebPlayer.startNative()
+                    source == MusicSource.QISHUI -> {
+                        loginVisible = false
+                        cancelLogin()
+                        notice = "Sign in with the official Windows Qishui Music app, then reopen the player."
+                    }
                     loginVisible -> cancelLogin()
                     else -> {
                         loginVisible = true

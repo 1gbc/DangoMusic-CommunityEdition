@@ -48,7 +48,11 @@ object PlaybackView {
                 playing = MusicPlayer.state == MusicPlayer.State.PLAYING,
                 loading = MusicPlayer.state == MusicPlayer.State.LOADING,
                 message = MusicPlayer.message,
-                sourceLabel = I18n.text(if (track?.source == MusicSource.APPLE) "Apple Music" else "Local"),
+                sourceLabel = I18n.text(when (track?.source) {
+                    MusicSource.APPLE -> "Apple Music"
+                    MusicSource.QISHUI -> "汽水音乐"
+                    else -> "Local"
+                }),
             )
         }
         val host = NearbyClient.activeHost()
